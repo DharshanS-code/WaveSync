@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <link rel="canonical" href="https://wavesync.co.in/" />
+  <meta property="og:site_name" content="WaveSync" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://wavesync.co.in/" />
   <meta property="og:title" content="WaveSync — Listen together" />
@@ -28,6 +29,14 @@
       const accent = localStorage.getItem('wavesync.accent'); if (['coral','rose','amber'].includes(accent)) document.documentElement.dataset.accent = accent;
       if (JSON.parse(localStorage.getItem('wavesync.settings') || '{}').reducedMotion === true) document.documentElement.dataset.reducedMotion = 'true';
     } catch { /* The default theme works without storage. */ }
+  </script>
+  <script type="application/ld+json">
+{
+  "@context" : "https://schema.org",
+  "@type" : "WebSite",
+  "name" : "WaveSync",
+  "url" : "https://wavesync.co.in"
+}
   </script>
   <link rel="stylesheet" href="./src/styles.css" />
 </head>
