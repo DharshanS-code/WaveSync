@@ -4,8 +4,8 @@
 
 ## Pages
 
-- [Home / app](https://dharshans-code.github.io/WaveSync/): Create or join a room and play music together
-- [Privacy Policy](https://dharshans-code.github.io/WaveSync/#privacy): What the app stores and how rooms work
+- [Home / app](https://wavesync.co.in/): Create or join a room and play music together
+- [Privacy Policy](https://wavesync.co.in/#privacy): What the app stores and how rooms work
 
 ## Code and docs
 
