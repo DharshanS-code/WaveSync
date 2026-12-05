@@ -68,6 +68,8 @@ export class SignalClient extends EventTarget {
     this._registerTimer = null;
     this._clockTimer = null;
     this._burstTimer = null;
+    this._extraBurstTimer = null;
+    this._extraBurstActive = false;
     this._probes = new Map();
     this._backoff = cfg.reconnectBaseMs || 500;
   }
@@ -207,6 +209,9 @@ export class SignalClient extends EventTarget {
         if (message.data.kind === 'timeline' && !validTimeline(message.data, null)) return;
         if (message.data.kind === 'track' && !validTrack(message.data)) return;
         break;
+      case 'preload-cap':
+        if (this.role !== 'host' || !text(message.id, 256) || message.v !== 1) return;
+        break;
       case 'error':
         if (message.msg != null && typeof message.msg !== 'string') return;
         if (!this.registered && /resume credentials|room has ended/i.test(message.msg || '')) {
@@ -267,8 +272,27 @@ export class SignalClient extends EventTarget {
   _stopClock() {
     clearInterval(this._clockTimer);
     clearInterval(this._burstTimer);
-    this._clockTimer = this._burstTimer = null;
+    clearTimeout(this._extraBurstTimer);
+    this._clockTimer = this._burstTimer = this._extraBurstTimer = null;
+    this._extraBurstActive = false;
     this._probes.clear();
+  }
+
+  /** Add a bounded extra probe burst without resetting the clock or steady timer. */
+  burstClock({ count = 40, intervalMs = 100 } = {}) {
+    if (!this.registered || this._extraBurstActive
+        || !Number.isSafeInteger(count) || count < 1 || count > 200
+        || !Number.isFinite(intervalMs) || intervalMs < 1 || intervalMs > 5000) return false;
+    this._extraBurstActive = true;
+    let sent = 0;
+    const tick = () => {
+      if (!this.registered) { this._extraBurstActive = false; return; }
+      this._probe();
+      if (++sent >= count) { this._extraBurstActive = false; this._extraBurstTimer = null; return; }
+      this._extraBurstTimer = setTimeout(tick, intervalMs);
+    };
+    tick();
+    return true;
   }
 
   _scheduleRetry(forcedWait) {
@@ -414,7 +438,7 @@ class Peer {
       if (!this._live() || this.dc !== channel) return;
       this.transfer?.close(new Error('Data channel replaced'));
       this.transfer = new DataChannelTransfer(channel, this.manager.cfg);
-      for (const type of ['file-start', 'file-progress', 'file-done', 'transfer-error']) {
+      for (const type of ['file-start', 'file-progress', 'file-done', 'transfer-error', 'head-ack', 'head-drop']) {
         this.transfer.addEventListener(type, (event) => this._live() && this.manager.emit(type, { id: this.id, ...event.detail }));
       }
       this.manager.emit('dc-open', { id: this.id, peer: this });
@@ -504,9 +528,14 @@ class Peer {
     return this._signalChain;
   }
 
-  sendFile(arrayBuffer, meta) {
+  sendFile(arrayBuffer, meta, options) {
     if (!this.transfer || this.dc?.readyState !== 'open') return Promise.reject(new Error('Peer data channel is not open'));
-    return this.transfer.sendFile(arrayBuffer, meta);
+    return this.transfer.sendFile(arrayBuffer, meta, options);
+  }
+
+  /** Send a small control frame (preload acknowledgements) to this peer. */
+  sendControl(message) {
+    return this.transfer?.sendControl(message) || false;
   }
 
   async _checkRelay() {
@@ -721,9 +750,12 @@ export class PeerManager extends EventTarget {
 
   count() { return this.peers.size; }
 
-  broadcastFile(arrayBuffer, meta) {
+  broadcastFile(arrayBuffer, meta, offsetsByPeer = null) {
     const jobs = [];
-    for (const peer of this.peers.values()) jobs.push(peer.sendFile(arrayBuffer, meta));
+    for (const peer of this.peers.values()) {
+      const offset = offsetsByPeer?.get?.(peer.id);
+      jobs.push(peer.sendFile(arrayBuffer, meta, offset ? { offset } : undefined));
+    }
     return Promise.allSettled(jobs);
   }
 
