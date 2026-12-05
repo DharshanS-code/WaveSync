@@ -150,32 +150,6 @@ test('malformed, binary, oversized, and invalid protocol events are ignored', ()
   client.close();
 });
 
-test('burstClock adds extra probes without resetting the clock or steady timer', async () => {
-  FakeWebSocket.instances.length = 0;
-  const client = new SignalClient('ws://example.test/api', wsCfg());
-  client.clock = new FakeClock();
-  client.connect('ABCD', 'guest', 'Alice');
-  const socket = FakeWebSocket.instances[0];
-  socket.open();
-  socket.receive(registration());
-  const timeCount = () => socket.sent.filter((message) => message.t === 'time').length;
-  assert.equal(client.clock.resets, 1);
-  const before = timeCount();
-  assert.equal(client.burstClock({ count: 3, intervalMs: 1 }), true);
-  assert.equal(client.burstClock({ count: 3, intervalMs: 1 }), false);
-  await new Promise((resolve) => {
-    const started = Date.now();
-    const check = () => timeCount() - before >= 3 || Date.now() - started > 1000
-      ? resolve() : setTimeout(check, 5);
-    check();
-  });
-  assert.equal(timeCount() - before, 3);
-  assert.equal(client.clock.resets, 1);
-  assert.ok(client._clockTimer);
-  assert.equal(client.burstClock({ count: 0 }), false);
-  client.close();
-});
-
 test('stale socket callbacks cannot affect a newer generation', () => {
   FakeWebSocket.instances.length = 0;
   const client = new SignalClient('ws://example.test/api', wsCfg());

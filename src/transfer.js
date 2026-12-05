@@ -2,7 +2,6 @@
 
 export const TRANSFER_LIMITS = Object.freeze({
   maxFileBytes: 32 * 1024 * 1024,
-  maxHeadBytes: 512 * 1024,
   maxFrameBytes: 64 * 1024,
   chunkBytes: 16 * 1024,
   highWaterBytes: 1024 * 1024,
@@ -97,7 +96,6 @@ export class DataChannelTransfer extends EventTarget {
     this._queue = [];
     this._activeSend = null;
     this._recv = null;
-    this._discard = null;
     this._closed = false;
     this._drains = new Set();
     this._receiveChain = Promise.resolve();
@@ -131,31 +129,13 @@ export class DataChannelTransfer extends EventTarget {
   }
 
   /** Resolve after the complete header/body/EOF sequence has been handed off. */
-  sendFile(arrayBuffer, meta, options = {}) {
+  sendFile(arrayBuffer, meta) {
     const view = bytes(arrayBuffer);
     if (!view) return Promise.reject(new TypeError('File must be an ArrayBuffer or typed array'));
     if (!validTransferMeta(meta, view.byteLength, this.maxFileBytes)) {
       return Promise.reject(new RangeError('Invalid file metadata or size'));
     }
     if (this._closed) return Promise.reject(new Error('Transfer endpoint is closed'));
-    const opts = options && typeof options === 'object' && !Array.isArray(options) ? options : null;
-    if (!opts) return Promise.reject(new TypeError('Invalid transfer options'));
-    if (opts.headBytes !== undefined && opts.offset !== undefined) {
-      return Promise.reject(new RangeError('Choose headBytes or offset, not both'));
-    }
-    let part = null, offset = 0, partBytes = view.byteLength;
-    if (opts.headBytes !== undefined) {
-      if (!Number.isSafeInteger(opts.headBytes) || opts.headBytes < 1
-          || opts.headBytes > TRANSFER_LIMITS.maxHeadBytes || opts.headBytes > view.byteLength) {
-        return Promise.reject(new RangeError('Invalid head size'));
-      }
-      part = 'head'; partBytes = opts.headBytes;
-    } else if (opts.offset !== undefined) {
-      if (!Number.isSafeInteger(opts.offset) || opts.offset < 1 || opts.offset >= view.byteLength) {
-        return Promise.reject(new RangeError('Invalid transfer offset'));
-      }
-      part = 'tail'; offset = opts.offset; partBytes = view.byteLength - opts.offset;
-    }
     if (this._activeSend && this._queue.length >= this.maxQueued) {
       return Promise.reject(new Error('Transfer queue is full'));
     }
@@ -165,7 +145,6 @@ export class DataChannelTransfer extends EventTarget {
         buffer: view.slice(),
         meta: normalizeMeta(meta, view.byteLength),
         transferId: randomId(),
-        part, offset, partBytes,
         resolve,
         reject
       });
@@ -182,15 +161,8 @@ export class DataChannelTransfer extends EventTarget {
       this._assertOpen();
       const startedAt = performance.now();
       let stalledMs = 0;
-      const header = { kind: 'file-header', transferId: job.transferId, ...job.meta };
-      if (job.part) {
-        header.part = job.part;
-        header.offset = job.offset;
-        if (job.part === 'head') header.partBytes = job.partBytes;
-      }
-      this._sendText(header);
-      const end = job.offset + job.partBytes;
-      for (let cursor = job.offset; cursor < end; cursor += this.chunkBytes) {
+      this._sendText({ kind: 'file-header', transferId: job.transferId, ...job.meta });
+      for (let offset = 0; offset < job.buffer.byteLength; offset += this.chunkBytes) {
         this._assertOpen();
         if ((this.channel.bufferedAmount || 0) > this.highWaterBytes) {
           const stalledAt = performance.now();
@@ -198,16 +170,16 @@ export class DataChannelTransfer extends EventTarget {
           stalledMs += performance.now() - stalledAt;
         }
         this._assertOpen();
-        this.channel.send(job.buffer.subarray(cursor, Math.min(cursor + this.chunkBytes, end)));
+        this.channel.send(job.buffer.subarray(offset, Math.min(offset + this.chunkBytes, job.buffer.byteLength)));
       }
       this._assertOpen();
       this._sendText({ kind: 'file-eof', transferId: job.transferId });
       this.networkQuality?.delivery?.({
-        bytes: job.partBytes,
+        bytes: job.buffer.byteLength,
         durationMs: performance.now() - startedAt,
         stalledMs
       });
-      job.resolve({ transferId: job.transferId, meta: job.meta, part: job.part, offset: job.offset, partBytes: job.partBytes });
+      job.resolve({ transferId: job.transferId, meta: job.meta });
     } catch (error) {
       const failure = error instanceof Error ? error : new Error(String(error));
       if (this._activeSend === job) this._activeSend = null;
@@ -217,26 +189,6 @@ export class DataChannelTransfer extends EventTarget {
       if (this._activeSend === job) this._activeSend = null;
       this._pump();
     }
-  }
-
-  /** Drop queued jobs without touching the one currently sending. */
-  cancelQueued(predicate) {
-    if (typeof predicate !== 'function') return 0;
-    const kept = [];
-    let cancelled = 0;
-    for (const job of this._queue.splice(0)) {
-      if (predicate(job)) { job.reject(new Error('Transfer cancelled')); cancelled += 1; }
-      else kept.push(job);
-    }
-    this._queue.push(...kept);
-    return cancelled;
-  }
-
-  /** Send a small control frame on the same ordered channel. */
-  sendControl(message) {
-    if (!message || typeof message !== 'object' || Array.isArray(message)
-        || this._closed || this.channel?.readyState !== 'open') return false;
-    try { this._sendText(message); return true; } catch { return false; }
   }
 
   _assertOpen() {
@@ -303,37 +255,32 @@ export class DataChannelTransfer extends EventTarget {
       }
       if (message?.kind === 'file-header') this._onHeader(message);
       else if (message?.kind === 'file-eof') await this._onEof(message);
-      else if (message?.kind === 'head-ack' || message?.kind === 'head-drop') this._onHeadControl(message);
       else this._receiveError('Unknown transfer control frame');
       return;
     }
 
     const length = byteLength(data);
-    if (length < 0 || length <= 0 || length > this.chunkBytes) {
-      this._receiveError('Transfer exceeded its announced size');
+    if (length < 0) {
+      this._receiveError('Unsupported transfer frame');
       return;
     }
-    if (this._discard) return;
     if (!this._recv) {
       this._receiveError('Binary data arrived before a file header');
       return;
     }
-    if (this._recv.received + length > this._recv.limit) {
+    if (length <= 0 || length > this.chunkBytes || this._recv.received + length > this._recv.meta.size) {
       this._receiveError('Transfer exceeded its announced size');
       return;
     }
     const chunk = bytes(data);
-    this._recv.output.set(chunk, this._recv.offset + this._recv.received);
+    this._recv.output.set(chunk, this._recv.received);
     this._recv.received += length;
-    const { meta, received, limit, part, partBytes, offset } = this._recv;
-    const size = part === 'tail' ? meta.size : partBytes;
-    const done = part === 'tail' ? offset + received : received;
+    const { meta, received } = this._recv;
     this._emit('file-progress', {
       trackId: meta.trackId,
-      received: done,
-      size,
-      ratio: size === 0 ? 1 : done / size,
-      part
+      received,
+      size: meta.size,
+      ratio: meta.size === 0 ? 1 : received / meta.size
     });
   }
 
@@ -347,89 +294,23 @@ export class DataChannelTransfer extends EventTarget {
       return;
     }
     const meta = normalizeMeta(message, message.size);
-    let part = 'full', offset = 0, partBytes = meta.size;
-    if (message.part !== undefined) {
-      if (message.part === 'head') {
-        if (message.offset !== 0 || !Number.isSafeInteger(message.partBytes)
-            || message.partBytes < 1 || message.partBytes > meta.size
-            || message.partBytes > TRANSFER_LIMITS.maxHeadBytes) {
-          this._receiveError('Invalid head header');
-          return;
-        }
-        part = 'head'; partBytes = message.partBytes;
-      } else if (message.part === 'tail') {
-        if (!Number.isSafeInteger(message.offset) || message.offset < 1 || message.offset >= meta.size) {
-          this._receiveError('Invalid tail header');
-          return;
-        }
-        part = 'tail'; offset = message.offset; partBytes = meta.size - message.offset;
-      } else {
-        this._receiveError('Invalid part header');
-        return;
-      }
-    } else if (message.offset !== undefined || message.partBytes !== undefined) {
-      this._receiveError('Invalid file header');
-      return;
-    }
-
-    let output;
-    if (part === 'tail') {
-      const cached = bytes(this.cfg.resolveHead?.(meta, offset) ?? null);
-      if (!cached || cached.byteLength < offset) {
-        // The guest lost its cached head; ask the host for a full transfer.
-        this._discard = message.transferId;
-        this._emit('head-drop', { trackId: meta.trackId, epoch: meta.epoch });
-        return;
-      }
-      output = new Uint8Array(meta.size);
-      output.set(cached.subarray(0, offset), 0);
-    } else {
-      output = new Uint8Array(partBytes);
-    }
-    this._recv = {
-      transferId: message.transferId, meta, part, offset, partBytes,
-      received: 0, limit: partBytes, output
-    };
-    this._emit('file-start', { meta, part, offset, partBytes });
-  }
-
-  _onHeadControl(message) {
-    const epochOk = validIdentity(message.epoch) || validNumber(message.epoch);
-    if (!validIdentity(message.trackId) || !epochOk) {
-      this._receiveError('Invalid head control frame');
-      return;
-    }
-    if (message.kind === 'head-drop') {
-      this._emit('head-drop', { trackId: message.trackId, epoch: message.epoch });
-      return;
-    }
-    if (!Number.isSafeInteger(message.bytes) || !Number.isSafeInteger(message.size)
-        || message.bytes < 1 || message.size < message.bytes || message.size > this.maxFileBytes) {
-      this._receiveError('Invalid head acknowledgement');
-      return;
-    }
-    this._emit('head-ack', {
-      trackId: message.trackId, epoch: message.epoch, bytes: message.bytes, size: message.size
-    });
+    this._recv = { transferId: message.transferId, meta, received: 0, output: new Uint8Array(meta.size) };
+    this._emit('file-start', { meta });
   }
 
   async _onEof(message) {
-    if (this._discard && message?.transferId === this._discard) {
-      this._discard = null;
-      return;
-    }
     const recv = this._recv;
     if (!recv || !validIdentity(message?.transferId) || message.transferId !== recv.transferId) {
       this._receiveError('Unexpected file EOF');
       return;
     }
-    if (recv.received !== recv.limit) {
+    if (recv.received !== recv.meta.size) {
       this._receiveError('Transfer ended before its announced size');
       return;
     }
     this._recv = null;
     const output = recv.output;
-    if (recv.meta.sha256 && recv.part === 'full') {
+    if (recv.meta.sha256) {
       const valid = await this._verifyDigest(output, recv.meta.sha256);
       if (this._closed) return;
       if (!valid) {
@@ -437,10 +318,7 @@ export class DataChannelTransfer extends EventTarget {
         return;
       }
     }
-    if (!this._closed) this._emit('file-done', {
-      buffer: output.buffer, meta: recv.meta,
-      part: recv.part, offset: recv.offset, partBytes: recv.partBytes
-    });
+    if (!this._closed) this._emit('file-done', { buffer: output.buffer, meta: recv.meta });
   }
 
   async _verifyDigest(data, expected) {
@@ -460,7 +338,6 @@ export class DataChannelTransfer extends EventTarget {
   _receiveError(message) {
     const trackId = this._recv?.meta.trackId;
     this._recv = null;
-    this._discard = null;
     this._emit('transfer-error', { message, ...(trackId ? { trackId } : {}) });
   }
 
@@ -473,7 +350,6 @@ export class DataChannelTransfer extends EventTarget {
     for (const job of this._queue.splice(0)) job.reject(error);
     this._activeSend = null;
     this._recv = null;
-    this._discard = null;
     this._receiveQueue = [];
     this._queuedReceiveBytes = 0;
     for (const remove of this._unlisten.splice(0)) remove();
