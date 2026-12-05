@@ -8,6 +8,8 @@ import { UI } from './ui.js';
 import { SettingsController } from './settings-controller.js';
 import { DEPLOYMENT } from './deployment.js';
 import { validCode, validTrack, validTimeline } from '../shared/protocol.js';
+import { HeadCache, estimateHeadBytes } from './preload.js';
+import { TRANSFER_LIMITS } from './transfer.js';
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function roomCode() {
@@ -25,6 +27,9 @@ export class WaveSync {
     this.session = 0; this.selection = 0; this.seq = 0; this.revision = 0;
     this.transport = 0; this.hostAvailable = false;
     this.pendingDecodeIds = new Set();
+    this.headCache = new HeadCache();
+    this.supportedPeers = new Set(); this.headAcks = new Map(); this.headSent = new Set();
+    this.headChain = Promise.resolve(); this.lanBurstAt = 0;
     this.epoch = null; this.activeId = null; this.hostId = null;
     this.fileBuffer = null; this.fileMeta = null; this.roster = [];
     this.decodeChain = Promise.resolve(); this.listeners = []; this.sessionListeners = [];
@@ -117,7 +122,10 @@ export class WaveSync {
     const session=++this.session;
     this.quality.destroy(); this.quality=new NetworkQuality();
     this.listen(this.quality,'change',()=>this.networkStatus(),true);
-    const cfg={...CONFIG,networkQuality:this.quality};
+    const cfg={...CONFIG,networkQuality:this.quality,resolveHead:(meta,offset)=>{
+      const cached=this.headCache.get(this.epoch,meta.trackId);
+      return cached&&cached.size===meta.size&&cached.length>=offset?cached.bytes:null;
+    }};
     this.signal=new SignalClient(this.state.signalUrl,cfg);
     this.peers=new PeerManager(this.signal,cfg);
     this.patch({screen:'room',role,code,name:String(name||role).trim().slice(0,40),connection:'connecting',
@@ -151,7 +159,7 @@ export class WaveSync {
     on(this.signal,'control',message=>this.control(message));
     on(this.signal,'roster',message=>{this.roster=message.peers||message.participants||[];this.renderDevices();});
     on(this.signal,'peer-join',peer=>{this.roster=this.roster.filter(p=>p.id!==peer.id).concat({...peer,online:true});this.renderDevices();});
-    on(this.signal,'peer-leave',peer=>{this.roster=this.roster.filter(p=>p.id!==peer.id);this.renderDevices();});
+    on(this.signal,'peer-leave',peer=>{this.roster=this.roster.filter(p=>p.id!==peer.id);this.supportedPeers.delete(peer.id);this.headAcks.delete(peer.id);this.renderDevices();});
     on(this.signal,'host-left',message=>{
       this.hostAvailable = false;
       this.sync?.stop();this.audio.pause();
@@ -176,8 +184,13 @@ export class WaveSync {
         peer.sendFile(this.fileBuffer,this.fileMeta).catch(error=>this.fail(error));
         this.signal.control(this.fileMeta);this.publishTimeline();
       }else this.patch({connection:'connected',status:this.state.track?'Preparing audio…':'Connected. Waiting for the host to select music.'});
+      if(role==='host')this.queueHeads(session,this.selection);
     });
-    on(this.peers,'dc-close',()=>this.renderDevices());
+    on(this.peers,'dc-close',({id})=>{
+      this.renderDevices();
+      this.supportedPeers.delete(id);this.headAcks.delete(id);
+      for(const key of this.headSent)if(key.startsWith(`${id}:`))this.headSent.delete(key);
+    });
     on(this.peers,'file-start',({id,meta})=>{
       if(role!=='guest'||id!==this.hostId||meta.epoch!==this.epoch)return;
       if(meta.trackId===this.activeId)this.patch({transfer:{progress:0,state:'receiving'},status:'Receiving audio…'});
@@ -186,8 +199,14 @@ export class WaveSync {
       if(role==='guest'&&id===this.hostId&&trackId===this.activeId)this.patch({transfer:{progress:ratio,state:'receiving'}});
     });
     on(this.peers,'file-done',event=>this.receiveFile(event,session));
+    on(this.peers,'head-ack',event=>this.headAcked(event));
+    on(this.peers,'head-drop',event=>this.headDropped(event,session));
+    on(this.signal,'preload-cap',({id})=>{
+      if(role!=='host'||!this.supportedPeers)return;
+      this.supportedPeers.add(id);this.queueHeads(session,this.selection);
+    });
     on(this.peers,'transfer-error',event=>{ const message=event.message||'Audio transfer failed. Reconnect or resync to retry.'; this.fail(new Error(message)); this.settings.event('transfer',message,true); });
-    on(this.peers,'p2p-latency',event=>{this.quality.peerSample(event);this.sync?.reportP2pSample(event.rtt);});
+    on(this.peers,'p2p-latency',event=>this.p2pSample(event));
     this.audio.onEnded=()=>{if(this.state.role==='host')this.adjacent(1,true).catch(error=>this.fail(error));};
     this.signal.connect(code,role,this.state.name);
     this.audio.resume().then(()=>{if(session===this.session)this.patch({audioEnabled:true});})
@@ -202,7 +221,8 @@ export class WaveSync {
   }
   welcome(welcome) {
     this.hostId=welcome.host|| (this.state.role==='host'?welcome.id:null);
-    if(this.epoch&&this.epoch!==welcome.epoch){this.cache.clear();this.audio.clear();this.activeId=null;this.fileMeta=null;this.fileBuffer=null;}
+    if(this.epoch&&this.epoch!==welcome.epoch){this.cache.clear();this.audio.clear();this.activeId=null;this.fileMeta=null;this.fileBuffer=null;
+      this.headCache.clear();this.headAcks.clear();this.headSent.clear();}
     this.epoch=welcome.epoch;this.sync?.setEpoch(this.epoch);
     this.roster=welcome.peers||[];
     this.hostAvailable = this.state.role === 'host' || this.roster.some(p => p.id === this.hostId && p.online !== false);
@@ -212,9 +232,13 @@ export class WaveSync {
       hostName:this.roster.find(p=>p.id===this.hostId)?.name|| (this.state.role==='host'?this.state.name:'Host')});
     this.renderDevices();
     if(this.state.role==='guest'){
+      if(welcome.preload===1)this.signal.send({t:'preload-cap',v:1});
       if(welcome.track)this.control({from:this.hostId,data:welcome.track});
       if(welcome.timeline)this.control({from:this.hostId,data:welcome.timeline});
-    }else if(this.fileMeta){this.fileMeta={...this.fileMeta,epoch:this.epoch};this.signal.control(this.fileMeta);this.publishTimeline();}
+    }else{
+      if(this.fileMeta){this.fileMeta={...this.fileMeta,epoch:this.epoch};this.signal.control(this.fileMeta);this.publishTimeline();}
+      this.queueHeads(this.session,this.selection);
+    }
     this.setMediaSession();
     this.settings.event('room', this.state.role === 'host' ? 'Your room is ready.' : 'Joined the room.');
     this.ui.renderQR('room-qr',this.invite());
@@ -225,6 +249,7 @@ export class WaveSync {
     const added=this.store.append(files);this.renderQueue();
     document.getElementById('audio-files').value='';
     if(!this.activeId&&added.length)await this.loadTrack(added[0].id,false);
+    else this.queueHeads(this.session,this.selection);
   }
   async decode(bytes) {
     const task=this.decodeChain.then(()=>this.audio.decodeToBuffer(bytes));
@@ -248,12 +273,18 @@ export class WaveSync {
       this.fileBuffer=bytes;this.fileMeta={kind:'track',epoch:this.epoch,trackId:id,name:item.name,mime:item.mime,size:bytes.byteLength,duration:buffer.duration};
       this.patch({track:{id,name:item.name,duration:buffer.duration},loading:false,transfer:null,status:'Ready. Press Play to start the shared timeline.'});
       this.renderQueue();this.signal.control(this.fileMeta);this.revision++;
-      this.peers.broadcastFile(bytes,this.fileMeta).then(results=>{
+      const offsets=new Map();
+      for(const [peerId,byTrack] of this.headAcks){
+        const ack=byTrack.get(id);
+        if(ack&&ack.epoch===this.epoch&&ack.size===bytes.byteLength&&ack.bytes>0&&ack.bytes<bytes.byteLength)offsets.set(peerId,ack.bytes);
+      }
+      this.peers.broadcastFile(bytes,this.fileMeta,offsets.size?offsets:null).then(results=>{
         if(session===this.session&&selection===this.selection&&results?.some(r=>r.status==='rejected'))this.ui.notify('Some devices could not receive the track. Check their connection.',true);
       }).catch(error=>{if(session===this.session)this.fail(error);});
       if(autoplay)await this.play();else this.publishTimeline();
       this.setMediaSession();this.recordHistory(item);
       this.prefetchNext(session,selection);
+      this.queueHeads(session,selection);
     }catch(error){
       if(session===this.session&&selection===this.selection){this.patch({loading:false,status:'Could not decode this audio. Try another browser-supported file.'});throw error;}
     }
@@ -330,9 +361,15 @@ export class WaveSync {
       }
     }
   }
-  async receiveFile({id,buffer,meta},session) {
-    if(this.state.role!=='guest'||id!==this.hostId||meta.epoch!==this.epoch ||
-       this.cache.get(meta.trackId) || this.pendingDecodeIds.has(meta.trackId))return;
+  async receiveFile({id,buffer,meta,part},session) {
+    if(this.state.role!=='guest'||id!==this.hostId||meta.epoch!==this.epoch)return;
+    if(part==='head'){
+      this.headCache.set(meta.epoch,meta.trackId,{bytes:buffer,size:meta.size,duration:meta.duration,mime:meta.mime});
+      this.peers?.peers.get(id)?.sendControl({kind:'head-ack',trackId:meta.trackId,epoch:meta.epoch,bytes:buffer.byteLength,size:meta.size});
+      return;
+    }
+    this.headCache?.delete(meta.epoch,meta.trackId);
+    if(this.cache.get(meta.trackId) || this.pendingDecodeIds.has(meta.trackId))return;
     this.pendingDecodeIds.add(meta.trackId);
     const epoch=this.epoch;
     try{
@@ -345,6 +382,50 @@ export class WaveSync {
     }catch(error){if(session===this.session)this.fail(error);}
     finally { this.pendingDecodeIds.delete(meta.trackId); }
   }
+  headAcked({id,trackId,epoch,bytes,size}) {
+    if(this.state.role!=='host'||epoch!==this.epoch)return;
+    let byTrack=this.headAcks.get(id);
+    if(!byTrack){byTrack=new Map();this.headAcks.set(id,byTrack);}
+    byTrack.set(trackId,{epoch,bytes,size});
+  }
+  async headDropped({id,trackId,epoch},session) {
+    if(this.state.role!=='host'||epoch!==this.epoch)return;
+    this.headAcks.get(id)?.delete(trackId);
+    this.headSent.delete(`${id}:${trackId}`);
+    if(trackId!==this.activeId)return;
+    const peer=this.peers?.peers.get(id),item=this.store.get(trackId);
+    if(!peer||!item)return;
+    try{
+      const bytes=await item.file.arrayBuffer();
+      if(session!==this.session||epoch!==this.epoch||this.activeId!==trackId)return;
+      await peer.sendFile(bytes,this.fileMeta||{kind:'track',epoch,trackId,name:item.name,mime:item.mime,size:bytes.byteLength,duration:item.duration||0});
+    }catch(error){if(session===this.session)this.fail(error);}
+  }
+  queueHeads(session,selection) {
+    const run=()=>this.preloadHeads(session,selection);
+    this.headChain=this.headChain.then(run,run).catch(()=>{});
+  }
+  async preloadHeads(session,selection) {
+    if(this.state.role!=='host'||!this.epoch||!this.supportedPeers.size||!this.quality.profile().prefetchNext)return;
+    const epoch=this.epoch;
+    for(const item of this.store.items){
+      if(session!==this.session||selection!==this.selection||epoch!==this.epoch)return;
+      if(item.id===this.activeId||!item.file?.size||item.file.size>TRANSFER_LIMITS.maxFileBytes)continue;
+      const keyFor=peerId=>`${peerId}:${item.id}`;
+      const targets=[...this.supportedPeers].filter(peerId=>!this.headSent.has(keyFor(peerId))
+        &&!this.headAcks.get(peerId)?.has(item.id)&&this.peers?.peers.get(peerId)?.dc?.readyState==='open');
+      if(!targets.length)continue;
+      let bytes;try{bytes=await item.file.arrayBuffer();}catch{continue;}
+      const headBytes=estimateHeadBytes({size:bytes.byteLength,duration:item.duration||0});
+      if(!headBytes||headBytes>=bytes.byteLength)continue;
+      const meta={kind:'track',epoch,trackId:item.id,name:item.name,mime:item.mime,size:bytes.byteLength,duration:item.duration||0};
+      await Promise.allSettled(targets.map(peerId=>{
+        const key=keyFor(peerId);this.headSent.add(key);
+        const peer=this.peers?.peers.get(peerId);
+        return peer.sendFile(bytes,meta,{headBytes}).catch(error=>{this.headSent.delete(key);throw error;});
+      }));
+    }
+  }
   activateGuest(id) {
     if(this.state.role!=='guest'||id!==this.activeId || !this.hostAvailable)return;
     const buffer=this.cache.get(id);if(!buffer)return;
@@ -353,6 +434,15 @@ export class WaveSync {
       if(!this.sync.scheduler.running)this.sync.start();
       this.patch({audioEnabled:true,playing:this.audio.playing});
     }
+  }
+  p2pSample(event) {
+    const lanBefore=this.quality.profile().lan;
+    this.quality.peerSample(event);this.sync?.reportP2pSample(event.rtt);
+    if(this.quality.profile().lan!==true||lanBefore===true)return;
+    const now=Date.now();
+    if(this.lanBurstAt&&now-this.lanBurstAt<CONFIG.lanBurstCooldownMs)return;
+    this.lanBurstAt=now;
+    this.signal?.burstClock?.({count:CONFIG.lanBurstCount,intervalMs:CONFIG.lanBurstIntervalMs});
   }
   async resync() {
     if(this.state.role!=='guest')return;
@@ -425,6 +515,7 @@ export class WaveSync {
     const wasInRoom = Boolean(this.state.role);
     ++this.session;++this.selection;++this.transport;this.hostAvailable=false;
     this.pendingDecodeIds.clear();this.decodeChain=Promise.resolve();
+    this.headCache.clear();this.supportedPeers.clear();this.headAcks.clear();this.headSent.clear();this.headChain=Promise.resolve();
     clearInterval(this.heartbeat);clearInterval(this.uiTick);
     this.sessionListeners.splice(0).forEach(off=>off());
     this.sync?.destroy();this.peers?.destroy?.();this.peers?.closeAll();

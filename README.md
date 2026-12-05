@@ -84,6 +84,8 @@ flowchart LR
 - 🧭 Persistent desktop navigation and a keyboard-accessible mobile drawer; dedicated Settings, Privacy Policy and optional creator-support pages.
 - 🎚️ Local Channel System Beta: Off by default, with independent Left/Right/Off output for hosts and guests, mono fallback and short live gain transitions.
 - 💾 Remembered/default volume, automatic-sync and event-notification preferences, capability-gated output selection, and confirmed local-data controls.
+- ⚡ Capability-gated 10-second head preload for queued tracks; guests cache heads during playback and resume the full transfer from the acknowledged offset.
+- 📶 LAN-like peer RTT triggers a bounded 40-probe clock burst, then returns to the steady cadence; non-LAN peers keep today's calibration.
 
 > [!NOTE]
 > Audio format support follows actual browser `decodeAudioData`; unsupported or corrupt files produce an error. Full transfer/decode is required before guest playback: this is not progressive streaming.

@@ -177,6 +177,8 @@ class RoomState {
         return this.signal(connection, participant, message);
       case 'control':
         return this.control(connection, participant, message.data);
+      case 'preload-cap':
+        return this.preloadCap(connection, participant, message);
       case 'leave':
         return this.leave(connection, participant);
       default:
@@ -261,6 +263,16 @@ class RoomState {
     if (participant.role !== 'host' && target.role !== 'host') return this.error(connection, 'Signaling must use the host star');
     if (participant.role === 'host' && target.role !== 'guest') return this.error(connection, 'Invalid signal target');
     return [send(target.connection, { t: 'signal', from: participant.id, data: message.data })];
+  }
+
+  preloadCap(connection, participant, message) {
+    if (participant.role !== 'guest') return this.error(connection, 'Guest only');
+    if (message.v !== 1 || Object.keys(message).some((key) => key !== 't' && key !== 'v')) {
+      return this.error(connection, 'Invalid preload capability');
+    }
+    const host = this.hostId && this.participants.get(this.hostId);
+    if (!host?.online) return [];
+    return [send(host.connection, { t: 'preload-cap', id: participant.id, v: 1 })];
   }
 
   control(connection, participant, data) {
@@ -391,7 +403,8 @@ class RoomState {
       token: participant.token,
       peers: this.peerList(),
       track: this.track,
-      timeline: this.timeline
+      timeline: this.timeline,
+      preload: 1
     };
   }
 

@@ -73,6 +73,13 @@ export const CONFIG = {
 
   // P2P latency ping cadence over the WebRTC fast lane (telemetry only).
   p2pPingIntervalMs: 2000,
+  // LAN classification uses hysteresis so one noisy probe cannot toggle it.
+  lanRttMaxMs: 10,
+  lanHysteresisExitMs: 15,
+  // A short, bounded probe burst once a peer is classified as LAN-like.
+  lanBurstCount: 40,
+  lanBurstIntervalMs: 100,
+  lanBurstCooldownMs: 30_000,
 
   // Calibration
   calibMinSamples: 5,
