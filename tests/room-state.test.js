@@ -85,7 +85,6 @@ test('create and join produce complete welcomes and full roster', () => {
   assert.deepEqual(created.peers, [{ id: created.id, name: 'Host', role: 'host', online: true }]);
   assert.equal(created.track, null);
   assert.equal(created.timeline, null);
-  assert.equal(created.preload, 1);
 
   const joinedEffects = send('guest-socket', { t: 'join', name: 'Guest' });
   const joined = welcome(joinedEffects, 'joined');
@@ -97,27 +96,6 @@ test('create and join produce complete welcomes and full roster', () => {
   assert.equal(room.hostId, created.id);
 });
 
-test('preload capability relays from a registered guest to the host only', () => {
-  const { send } = fixture();
-  const host = welcome(send('h1', { t: 'create', name: 'Host' }), 'created');
-  const guest = welcome(send('g1', { t: 'join', name: 'Guest' }), 'joined');
-  const effects = send('g1', { t: 'preload-cap', v: 1 });
-  assert.deepEqual(messages(effects, 'h1'), [{ t: 'preload-cap', id: guest.id, v: 1 }]);
-  assert.equal(messages(effects, 'g1').some((m) => m.t === 'error'), false);
-
-  const wrongVersion = send('g1', { t: 'preload-cap', v: 2 });
-  assert.equal(messages(wrongVersion, 'h1').length, 0);
-  assert.equal(messages(wrongVersion)[0].t, 'error');
-
-  const extraKey = send('g1', { t: 'preload-cap', v: 1, host: 'somewhere' });
-  assert.equal(messages(extraKey, 'h1').length, 0);
-  assert.equal(messages(extraKey)[0].t, 'error');
-
-  const hostAttempt = send('h1', { t: 'preload-cap', v: 1 });
-  assert.equal(messages(hostAttempt, 'g1').length, 0);
-  assert.equal(messages(hostAttempt)[0].t, 'error');
-  assert.ok(host.id);
-});
 test('resume preserves identity and token while stale cleanup cannot evict the replacement', () => {
   const { room, send } = fixture();
   const host = welcome(send('h1', { t: 'create', name: 'Host' }), 'created');

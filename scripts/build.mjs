@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { validateSignalUrl } from '../src/config.js';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const common = ['manifest.json','sitemap.xml','robots.txt','llms.txt','src/styles.css','src/app.js','src/config.js','src/audio-engine.js',
-  'src/sync-engine.js','src/network.js','src/transfer.js','src/preload.js','src/ui.js','src/track-store.js','src/network-quality.js',
+  'src/sync-engine.js','src/network.js','src/transfer.js','src/ui.js','src/track-store.js','src/network-quality.js',
   'src/preferences.js','src/settings-controller.js','src/qr.js','src/bootstrap.js','src/motion.js',
   'shared/protocol.js','LICENSE','assets/favicon.svg','assets/apple-touch-icon-180.png',
   'assets/wavesync-mark-light.svg','assets/wavesync-mark-dark.svg','assets/wavesync-mark-mono.svg',

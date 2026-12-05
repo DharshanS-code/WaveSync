@@ -35,19 +35,3 @@ test('data saving suppresses optional next track prefetch',()=>{
   assert.equal(q.profile().prefetchNext,false);
   assert.equal(q.profile().mode,'conservative');
 });
-test('LAN classification needs two fast samples and exits after three slow ones',()=>{
-  const q=new NetworkQuality({});
-  assert.equal(q.profile().lan,null);
-  q.peerSample({rtt:8,jitter:1,loss:0});
-  assert.equal(q.profile().lan,null);
-  q.peerSample({rtt:8,jitter:1,loss:0});
-  assert.equal(q.profile().lan,true);
-  q.peerSample({rtt:12,jitter:1,loss:0});
-  assert.equal(q.profile().lan,true);
-  for(let i=0;i<2;i++)q.peerSample({rtt:20,jitter:1,loss:0});
-  assert.equal(q.profile().lan,true);
-  q.peerSample({rtt:20,jitter:1,loss:0});
-  assert.equal(q.profile().lan,false);
-  q.peerSample({rtt:20,jitter:1,loss:0});
-  assert.equal(q.profile().lan,false);
-});

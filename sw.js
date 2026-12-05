@@ -5,7 +5,7 @@ const CACHE = PREFIX + REVISION;
 const SHELL = [
   './index.html', './manifest.json', './src/styles.css', './src/app.js',
   './src/config.js', './src/audio-engine.js', './src/sync-engine.js', './src/network.js',
-  './src/transfer.js', './src/preload.js', './src/ui.js', './src/network-quality.js', './src/track-store.js',
+  './src/transfer.js', './src/ui.js', './src/network-quality.js', './src/track-store.js',
   './src/preferences.js', './src/settings-controller.js', './src/qr.js',
   './src/bootstrap.js', './src/deployment.js', './src/motion.js',
   './shared/protocol.js', './build-info.json', './assets/favicon.svg', './assets/apple-touch-icon-180.png',

@@ -2,7 +2,7 @@
 
 ## Automated suites
 
-- `npm test`: pure protocol/room-state tests, Node WebSocket adapter integration, audio source lifecycle and correction math, clock calibration/duplicate rejection, network hints, queue/cache ownership, transfer serialization/malformed input, head/tail preload validation and cancellation, LAN RTT hysteresis and clock bursts, `preload-cap` relay, and service-worker lifecycle.
+- `npm test`: pure protocol/room-state tests, Node WebSocket adapter integration, audio source lifecycle and correction math, clock calibration/duplicate rejection, network hints, queue/cache ownership, transfer serialization/malformed input and service-worker lifecycle.
 - `npm run lint`: syntax, relative import paths and manifest assets.
 - `npm run build`: content-derived static shell artifact and build report.
 - `npm run test:browser`: separate real Chromium host/guest contexts, generated WAV bytes, actual local WebSocket signaling and WebRTC DataChannel transfer/decode, Web Audio sources, role separation, pause, playlist transition, reconnect, host departure, themes and narrow layout. Screenshots/report saved in ignored `test-results/`.
