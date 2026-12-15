@@ -1,69 +1,89 @@
 .creator-credit {
-  border-top:1px solid var(--line);
-  margin:18px 10px 0;
-  padding-top:18px;
-  display:flex;
-  align-items:center;
-  gap:10px;
+  margin: 16px 4px 0;
+  padding: 16px 8px 0;
+  border-top: 1px solid var(--rail-line);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--rail-text);
 }
 .creator-avatar {
-  width:36px;
-  height:36px;
-  border-radius:50%;
-  background:var(--surface-quiet);
-  display:grid;
-  place-items:center;
-  font-size:11px;
-  font-weight:700;
-  flex:none;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
 }
-.creator-credit strong,.creator-credit div>span { display:block; font-size:12px; }
-.creator-credit div>span { font-size:10px; color:var(--muted); margin-top:2px; }
-.support-screen { max-width:1000px; }
+.creator-credit strong,
+.creator-credit div > span { display: block; font-size: 12px; }
+.creator-credit strong { font-weight: 650; }
+.creator-credit div > span { margin-top: 2px; color: var(--rail-muted); font-size: 10.5px; }
+
 .support-card {
-  background:var(--elevated-bg,var(--surface));
-  border:1px solid var(--line);
-  border-radius:14px;
-  padding:32px;
-  max-width:650px;
+  max-width: 720px;
+  padding: 34px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
-.support-intro { display:flex; gap:12px; align-items:center; margin-bottom:28px; }
-.support-intro .creator-avatar { width:44px; height:44px; font-size:13px; }
-.support-intro h2 { margin:0 0 4px; font-size:18px; }
-.support-intro p { margin:0; font-size:12px; color:var(--muted); }
-.support-upi { display:grid; grid-template-columns:220px minmax(0,1fr); gap:28px; align-items:center; }
-.support-upi-copy { display:grid; gap:12px; min-width:0; }
-.support-upi-copy strong { overflow-wrap:anywhere; font-size:16px; }
-.donation-options { border-top:1px solid var(--line); margin-top:28px; }
-.amount-options { display:flex; gap:8px; flex-wrap:wrap; padding:8px 0 16px; }
+.support-intro {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 28px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.support-intro .creator-avatar { width: 48px; height: 48px; font-size: 14px; }
+.support-intro h2 { margin: 0 0 3px; font-size: 22px; letter-spacing: -.03em; }
+.support-intro p { margin: 0; color: var(--muted); font-size: 12.5px; }
+.support-upi { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 32px; align-items: center; }
+.support-upi-copy { display: grid; gap: 12px; justify-items: start; min-width: 0; }
+.support-upi-copy .eyebrow { margin-bottom: -4px; color: var(--accent-ink); }
+.support-upi-copy strong { font-size: 21px; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.donation-options { margin-top: 28px; border-top: 1px solid var(--line); }
+.amount-options { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 16px; }
 .amount-options button {
-  min-height:44px;
-  padding:0 12px;
-  border:1px solid var(--line-strong);
-  border-radius:8px;
-  color:var(--text);
-  background:transparent;
-  font:inherit;
-  font-weight:600;
-  transition:transform var(--motion-feedback) var(--motion-ease),background-color var(--motion-feedback) var(--motion-ease);
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  transition: transform var(--motion-feedback) var(--motion-ease), background-color var(--motion-feedback) var(--motion-ease), border-color var(--motion-feedback) var(--motion-ease), color var(--motion-feedback) var(--motion-ease);
 }
-.amount-options button:active:not(:disabled) { transform:scale(.985); }
-.amount-options button[aria-pressed="true"] { color:var(--accent-ink); background:var(--accent-soft); border-color:var(--accent-ink); }
-.thank-you { margin:24px 0 0; font-size:14px; font-weight:550; }
-@media(max-width:650px) {
-  .support-card { padding:22px; }
-  .support-upi { grid-template-columns:1fr; gap:22px; }
-  .support-upi .qr-frame { justify-self:center; }
-  .support-upi-copy { text-align:center; }
+.amount-options button:active:not(:disabled) { transform: scale(.985); }
+.amount-options button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.thank-you { margin: 22px 0 0; font-size: 14px; font-weight: 600; }
+
+@media (hover: hover) and (pointer: fine) {
+  .amount-options button:hover:not([aria-pressed="true"]):not(:disabled) { background: var(--surface-quiet); }
 }
-@media(prefers-reduced-motion:reduce) {
-  .amount-options button { transition:none; }
-  .amount-options button:active:not(:disabled) { transform:none; }
+@media (max-width: 650px) {
+  .support-card { padding: 22px 18px; border-radius: 18px; }
+  .support-upi { grid-template-columns: 1fr; gap: 22px; }
+  .support-upi .qr-frame { justify-self: center; }
+  .support-upi-copy { justify-items: center; text-align: center; }
 }
-:root[data-reduced-motion="true"] .amount-options button { transition:none; }
-:root[data-reduced-motion="true"] .amount-options button:active:not(:disabled) { transform:none; }
-@media(forced-colors:active) {
-  .support-card { background:Canvas; }
-  .amount-options button { border-color:ButtonText; }
-  .amount-options button[aria-pressed="true"] { border-color:Highlight; }
+@media (prefers-reduced-motion: reduce) {
+  .amount-options button { transition: none; }
+  .amount-options button:active:not(:disabled) { transform: none; }
+}
+:root[data-reduced-motion="true"] .amount-options button { transition: none; }
+:root[data-reduced-motion="true"] .amount-options button:active:not(:disabled) { transform: none; }
+@media (forced-colors: active) {
+  .support-card { background: Canvas; box-shadow: none; border-color: CanvasText; }
+  .amount-options button { border-color: ButtonText; }
+  .amount-options button[aria-pressed="true"] { border-color: Highlight; background: Highlight; color: HighlightText; }
+  .creator-credit { border-color: CanvasText; color: CanvasText; }
+  .creator-credit div > span { color: CanvasText; }
 }

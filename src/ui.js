@@ -32,7 +32,7 @@ export class UI {
       'home-screen', 'room-screen', 'home-title', 'room-title', 'display-name', 'join-code',
       'home-error', 'home-network', 'home-network-text', 'signaling-setup',
       'theme-select', 'accent-select', 'room-theme-select', 'room-accent-select',
-      'create-room', 'join-room', 'install-app', 'update-app', 'room-role', 'room-code',
+      'create-room', 'join-room', 'demo-room', 'install-app', 'update-app', 'room-role', 'room-code',
       'copy-room', 'share-room', 'connection-pill', 'connection-text', 'track-art',
       'track-kicker', 'track-title', 'track-artist', 'transfer-state', 'transfer-text',
       'transfer-value', 'transfer-progress', 'audio-permission', 'seek-control',
@@ -164,6 +164,7 @@ export class UI {
     const signalingUnavailable = next.signalingConfigured === false;
     this._disabled('create-room', active || !next.online || signalingUnavailable);
     this._disabled('join-room', active || !next.online || signalingUnavailable);
+    this._disabled('demo-room', active || !next.online || signalingUnavailable);
     if (this.el['signaling-setup']) this.el['signaling-setup'].hidden = !signalingUnavailable;
     if (changed('role')) {
       this.role = next.role === 'host' ? 'host' : next.role === 'guest' ? 'guest' : null;
@@ -680,7 +681,7 @@ export class UI {
     if (second) second.value = safe;
     if (kind === 'theme') {
       const dark = safe === 'dark' || (safe === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#151715' : '#f7f7f5');
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#12120f' : '#f3efe7');
     }
   }
 

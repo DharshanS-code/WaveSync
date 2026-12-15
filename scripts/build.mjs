@@ -11,10 +11,12 @@ const common = ['manifest.json','sitemap.xml','robots.txt','llms.txt','src/style
   'assets/wavesync-mark-light.svg','assets/wavesync-mark-dark.svg','assets/wavesync-mark-mono.svg',
   'assets/wavesync-lockup-light.svg','assets/wavesync-lockup-dark.svg','assets/wavesync-lockup-mono.svg',
   'assets/wavesync-icon-192.png','assets/wavesync-icon-512.png','assets/wavesync-maskable-192.png',
-  'assets/wavesync-maskable-512.png','assets/wavesync-share-1200x630.png','assets/wavesync-share.svg'];
-const fragments = {HEAD:'head',NAV:'nav',COMMUNITY:'community',CREDIT:'credit',FOOTER:'footer',ABOUT:'about',VIEWS:'views'};
+  'assets/wavesync-maskable-512.png','assets/wavesync-share-1200x630.png','assets/wavesync-share.svg',
+  'assets/demo-track.wav'];
+const fragments = {HEAD:'head',NAV:'nav',COMMUNITY:'community',CREDIT:'credit',FOOTER:'footer',ABOUT:'about',VIEWS:'views',STORY:'story'};
 const neutral = {
   HEAD:'',NAV:'',COMMUNITY:'<a href="./LICENSE">License &amp; source attribution</a>',CREDIT:'',VIEWS:'',
+  STORY:'',
   FOOTER:'<footer id="home-footer" class="home-footer"><span>WaveSync · <span data-operator>Independent deployment</span></span><nav aria-label="Footer"><a href="#privacy">Privacy Policy</a><a href="./LICENSE">License</a></nav></footer>',
   ABOUT:'<section id="settings-about" class="settings-section" aria-labelledby="about-heading"><h2 id="about-heading">About WaveSync</h2><p>Local music, shared directly. <span data-operator>Independently operated.</span></p><p id="build-info">Source development build</p><a class="text-link" href="./LICENSE">License &amp; source attribution</a></section>'
 };
