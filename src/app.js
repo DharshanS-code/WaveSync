@@ -82,6 +82,7 @@ export class WaveSync {
       repeat: value => { savePreference('repeat', value); this.patch({ repeat: value }); this.renderQueue(); },
       shuffle: value => { savePreference('shuffle',value); this.patch({ shuffle:value }); this.renderQueue(); },
       copy: safe(() => this.copyInvite()), share: safe(() => this.shareInvite()),
+      demo: safe(() => this.startDemo()), shareSite: safe(() => this.shareSite()),
       resync: safe(() => this.resync()), enableAudio: safe(() => this.enableAudio()),
       theme: value => { savePreference('theme',value); this.patch({ theme:value }); },
       accent: value => { savePreference('accent',value); this.patch({ accent:value }); },
@@ -377,13 +378,30 @@ export class WaveSync {
   recordHistory(item) {
     try{const prior=JSON.parse(readPreference('history','[]'));savePreference('history',JSON.stringify([{name:item.name,playedAt:new Date().toISOString()},...(Array.isArray(prior)?prior:[]).filter(p=>p.name!==item.name)].slice(0,20)));}catch{/* Corrupt optional history is ignored, never audio state. */}
   }
+  async startDemo() {
+    if (this.state.role) throw new Error('Leave the current room before starting the demo.');
+    const response = await fetch('./assets/demo-track.wav');
+    if (!response.ok) throw new Error('The demo track is not available. Add a local music file instead.');
+    const file = new File([await response.blob()], 'WaveSync demo.wav', { type: 'audio/wav' });
+    await this.connect(roomCode(), 'host', document.getElementById('display-name')?.value.trim() || this.state.name);
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, 15000);
+      const done = () => { clearTimeout(timer); resolve(); };
+      this.listen(this.signal, 'created', done, true);
+      this.listen(this.signal, 'error', done, true);
+    });
+    if (this.destroyed || !this.signal || this.state.connection !== 'connected') return;
+    await this.addFiles([file]);
+    this.ui.notify('Demo track loaded. Press Play to hear it on this device.');
+  }
   invite() {
     const url=new URL(location.href);url.search='';url.hash='';url.searchParams.set('room',this.state.code);
     if (['localhost','127.0.0.1','[::1]'].includes(location.hostname)) url.searchParams.set('signal',this.state.signalUrl);
     return url.href;
   }
   async copyInvite(){await navigator.clipboard.writeText(this.invite());this.ui.notify('Room invitation link copied.');}
-  async shareInvite(){if(navigator.share){try{await navigator.share({title:'WaveSync',text:`Join room ${this.state.code}`,url:this.invite()});}catch(error){if(error.name!=='AbortError')throw error;}}else await this.copyInvite();}
+  async shareInvite(){const message='Join my music room on WaveSync. Made with WaveSync.';if(navigator.share){try{await navigator.share({title:'WaveSync',text:message,url:this.invite()});}catch(error){if(error.name!=='AbortError')throw error;}}else{await navigator.clipboard.writeText(`${message} ${this.invite()}`);this.ui.notify('Room invitation link copied.');}}
+  async shareSite(){const message='WaveSync turns every device on your Wi-Fi into one synced speaker. Made with WaveSync.';const url=location.origin+location.pathname;if(navigator.share){try{await navigator.share({title:'WaveSync',text:message,url});}catch(error){if(error.name!=='AbortError')throw error;}return;}await navigator.clipboard.writeText(`${message} ${url}`);this.ui.notify('Share link copied.');}
   setMediaSession() {
     if(!navigator.mediaSession)return;
     for(const action of mediaActions){try{navigator.mediaSession.setActionHandler(action,null);}catch{/* Unsupported media action. */}}

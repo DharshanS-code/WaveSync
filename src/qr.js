@@ -323,20 +323,91 @@ export function qrMatrix(text) {
   });
 }
 
+// WaveSync QR template: warm porcelain, graphite, and coral / rose / amber ribbons.
+// Every painted module stays inside its encoded cell; quiet zone and finder ratios are kept.
+const QR_ART = Object.freeze({
+  paper: '#fff8ee',
+  ink: '#1c1a17',
+  coral: '#bf422d',
+  rose: '#ad3555',
+  amber: '#95590f',
+});
+const QR_RIBBONS = Object.freeze([
+  { color: QR_ART.coral, offset: .2, amp: .085, freq: 1.35, phase: .35, half: 1.5 },
+  { color: QR_ART.rose, offset: .51, amp: .08, freq: 1.65, phase: 2.3, half: 1.34 },
+  { color: QR_ART.amber, offset: .81, amp: .07, freq: 1.2, phase: 4.15, half: 1.42 },
+]);
+
+function payloadSeed(text) {
+  let hash = 2166136261;
+  for (const byte of new TextEncoder().encode(text)) {
+    hash ^= byte;
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function ribbonColor(x, y, size, phase) {
+  const span = Math.max(1, size - 1);
+  const turn = (x / span) * Math.PI * 2;
+  for (const ribbon of QR_RIBBONS) {
+    const center = (ribbon.offset + ribbon.amp * Math.sin(turn * ribbon.freq + ribbon.phase + phase)) * span;
+    if (Math.abs(y - center) <= ribbon.half) return ribbon.color;
+  }
+  return null;
+}
+
+function inFinder(x, y, size) {
+  return (x < 7 && y < 7) || (x >= size - 7 && y < 7) || (x < 7 && y >= size - 7);
+}
+
 /**
- * Returns a self-contained, high-contrast SVG QR Code. Payload bytes are encoded
- * into modules and are never interpolated into the SVG markup.
+ * Returns a self-contained, high-contrast SVG QR Code in the WaveSync palette.
+ * Payload bytes are encoded into modules and are never interpolated into the SVG markup.
+ * The custom eyes, rounded modules, wave ribbons and hatch fill keep the encoded grid intact.
  */
 export function qrSvg(text) {
   const qr = qrMatrix(text);
-  const dimension = qr.modules.length + QUIET_ZONE * 2;
-  const commands = [];
-  for (let y = 0; y < qr.modules.length; y++) {
-    for (let x = 0; x < qr.modules.length; x++) {
-      if (qr.modules[y][x]) commands.push(`M${x + QUIET_ZONE} ${y + QUIET_ZONE}h1v1h-1z`);
+  const size = qr.modules.length;
+  const dimension = size + QUIET_ZONE * 2;
+  const hash = payloadSeed(text);
+  const phase = ((hash % 1000) / 1000) * Math.PI * 2;
+  const hatchId = `wsqr-hatch-${hash.toString(36)}`;
+  const graphite = [];
+  const ribbonRects = new Map(QR_RIBBONS.map(({ color }) => [color, []]));
+  const hatched = [];
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (!qr.modules[y][x] || inFinder(x, y, size)) continue;
+      const rect = `<rect x="${x + QUIET_ZONE}" y="${y + QUIET_ZONE}" width="1" height="1" rx=".17"/>`;
+      const color = x === 6 || y === 6 ? null : ribbonColor(x, y, size, phase);
+      if (color) {
+        ribbonRects.get(color).push(rect);
+        hatched.push(rect);
+      } else {
+        graphite.push(rect);
+      }
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dimension} ${dimension}" role="img" aria-label="QR code" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${dimension}v${dimension}H0z"/><path fill="#000" d="${commands.join('')}"/></svg>`;
+
+  const eye = (x, y) => [
+    `<rect x="${x}" y="${y}" width="7" height="7" rx="1.45" fill="${QR_ART.ink}"/>`,
+    `<rect x="${x + 1}" y="${y + 1}" width="5" height="5" rx=".92" fill="${QR_ART.paper}"/>`,
+    `<rect x="${x + 2}" y="${y + 2}" width="3" height="3" rx=".6" fill="${QR_ART.coral}"/>`,
+  ].join('');
+  const eyes = ''
+    + eye(QUIET_ZONE, QUIET_ZONE)
+    + eye(QUIET_ZONE + size - 7, QUIET_ZONE)
+    + eye(QUIET_ZONE, QUIET_ZONE + size - 7);
+  const ribbons = QR_RIBBONS
+    .map(({ color }) => ribbonRects.get(color).length
+      ? `<g fill="${color}">${ribbonRects.get(color).join('')}</g>`
+      : '')
+    .join('');
+  const hatch = hatched.length ? `<g fill="url(#${hatchId})">${hatched.join('')}</g>` : '';
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dimension} ${dimension}" role="img" aria-label="QR code" shape-rendering="crispEdges"><title>WaveSync QR code</title><defs><pattern id="${hatchId}" width="1.2" height="1.2" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width=".2" height="1.2" fill="${QR_ART.paper}" opacity=".52"/></pattern></defs><rect width="${dimension}" height="${dimension}" fill="${QR_ART.paper}"/><g fill="${QR_ART.ink}">${graphite.join('')}</g>${ribbons}${hatch}${eyes}</svg>`;
 }
 
 export const QR_LIMITS = Object.freeze({
