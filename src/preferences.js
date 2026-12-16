@@ -23,6 +23,10 @@ export const DEFAULT_PREFERENCES = Object.freeze({
   reducedMotion: false
 });
 
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function validBoolean(value, fallback) {
   return typeof value === 'boolean' ? value : fallback;
 }
@@ -38,18 +42,15 @@ function parseSettings(value) {
   if (typeof value !== 'string') return {};
   try {
     const parsed = JSON.parse(value);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    return isPlainObject(parsed) ? parsed : {};
   } catch {
     return {};
   }
 }
 
 function validateSettings(candidate, defaults = DEFAULT_PREFERENCES) {
-  const source = candidate && typeof candidate === 'object' && !Array.isArray(candidate)
-    ? candidate
-    : {};
-  const notificationSource = source.notifications && typeof source.notifications === 'object' &&
-    !Array.isArray(source.notifications) ? source.notifications : {};
+  const source = isPlainObject(candidate) ? candidate : {};
+  const notificationSource = isPlainObject(source.notifications) ? source.notifications : {};
 
   return {
     defaultVolume: validVolume(source.defaultVolume, defaults.defaultVolume),
@@ -92,14 +93,13 @@ export function readPreferences() {
  */
 export function setPreferences(update) {
   const current = readPreferences();
-  const source = update && typeof update === 'object' && !Array.isArray(update) ? update : {};
+  const source = isPlainObject(update) ? update : {};
   const merged = {
     ...current,
     ...source,
     notifications: {
       ...current.notifications,
-      ...(source.notifications && typeof source.notifications === 'object' &&
-          !Array.isArray(source.notifications) ? source.notifications : {})
+      ...(isPlainObject(source.notifications) ? source.notifications : {})
     }
   };
   const preferences = validateSettings(merged, current);
