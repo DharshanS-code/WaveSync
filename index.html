@@ -46,6 +46,7 @@
     <symbol id="icon-audio" viewBox="0 0 24 24"><path d="M9 18V5l10-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="16" cy="16" r="3" /></symbol>
     <symbol id="icon-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
     <symbol id="icon-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6" /></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></symbol>
     <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></symbol>
     <symbol id="icon-devices" viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="10" rx="2" /><path d="M8 19h3m8-9h2v9h-6v-2" /></symbol>
     <symbol id="icon-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z" /></symbol>
@@ -186,7 +187,10 @@
             </div>
             <div class="invitation-actions">
               <button id="copy-room" class="icon-button" type="button" data-action="copy" aria-label="Copy invitation link" disabled>
-                <svg aria-hidden="true"><use href="#icon-copy" /></svg>
+                <span class="icon-swap" data-icon-swap data-state="copy" aria-hidden="true">
+                  <svg class="icon-swap-icon" data-icon="copy" data-active="true"><use href="#icon-copy" /></svg>
+                  <svg class="icon-swap-icon" data-icon="check" data-active="false"><use href="#icon-check" /></svg>
+                </span>
               </button>
               <button id="share-room" class="icon-button" type="button" data-action="share" aria-label="Share room invitation" disabled>
                 <svg aria-hidden="true"><use href="#icon-share" /></svg>
@@ -233,7 +237,10 @@
               <svg aria-hidden="true"><use href="#icon-previous" /></svg>
             </button>
             <button id="play-toggle" class="play-button" type="button" data-action="play" aria-label="Play" disabled>
-              <svg aria-hidden="true"><use id="play-toggle-icon" href="#icon-play" /></svg>
+              <span class="icon-swap play-toggle-icons" data-icon-swap data-state="play" aria-hidden="true">
+                <svg class="icon-swap-icon" data-icon="play" data-active="true"><use id="play-toggle-icon" href="#icon-play" /></svg>
+                <svg class="icon-swap-icon" data-icon="pause" data-active="false"><use href="#icon-pause" /></svg>
+              </span>
             </button>
             <button id="next-track" class="transport-button" type="button" data-action="next" aria-label="Next track" disabled>
               <svg aria-hidden="true"><use href="#icon-next" /></svg>
@@ -258,7 +265,7 @@
           </div>
 
           <div id="channel-control" class="channel-control" hidden><label for="player-channel">Local channel <span class="beta-label">Beta</span></label><select id="player-channel" data-setting="channelMode"><option value="off">Off · Stereo</option><option value="left">Left</option><option value="right">Right</option></select><p id="channel-help" class="capability-note">Only changes audio on this device.</p></div>
-          <details class="room-share"><summary>Show invitation QR</summary><div id="room-qr" class="qr-frame" aria-label="Room invitation QR code"></div><p class="capability-note">Scan on another device. The link opens WaveSync with the room code filled in. Then tap Join room.</p></details>
+          <details class="room-share"><summary>Show invitation QR</summary><div class="details-body"><div id="room-qr" class="qr-frame" aria-label="Room invitation QR code"></div><p class="capability-note">Scan on another device. The link opens WaveSync with the room code filled in. Then tap Join room.</p></div></details>
           <p id="playback-status" class="playback-status" role="status" aria-live="polite">Waiting for a room.</p>
           <input id="audio-files" type="file" accept="audio/*,.mp3,.aac,.wav,.ogg,.opus,.flac,.m4a" multiple hidden data-action="files" />
           <button id="add-files" class="button button--secondary button--wide file-button" type="button" data-action="addMusic" data-host-only>
@@ -288,6 +295,7 @@
 
           <details id="room-details" class="surface details-panel room-details">
             <summary>Settings &amp; troubleshooting</summary>
+            <div class="details-body">
             <div class="diagnostics">
               <div><span>Host</span><strong id="host-name">Unknown</strong></div>
               <div><span>Sync</span><strong id="sync-text">Unavailable</strong></div>
@@ -309,6 +317,7 @@
                 </select>
               </div>
             </div>
+            </div>
           </details>
         </div>
       </div>
@@ -328,13 +337,13 @@
         <div class="setting-row"><div><label for="settings-repeat">Repeat</label><p>Host playback preference. Guests do not control the room.</p></div><select id="settings-repeat" data-action="repeat"><option value="off">Off</option><option value="all">All tracks</option><option value="one">Current track</option></select></div>
         <div class="setting-row"><div><label for="settings-shuffle">Shuffle</label><p>Used by this device when hosting.</p></div><input id="settings-shuffle" type="checkbox" data-action="shuffle" /></div>
         <div class="setting-row"><div><label for="channel-enabled">Channel System <span class="beta-label">Beta</span></label><p>Choose Left, Right or Off in the player. Local to each participant; Off restores stereo.</p></div><input id="channel-enabled" type="checkbox" data-setting="channelEnabled" /></div>
-        <details class="settings-diagnostics"><summary>Audio troubleshooting</summary><p>Keep the page open and enable audio with a tap. Bluetooth can add output delay that browsers cannot measure accurately. Try wired or built-in speakers if devices sound misaligned.</p><p id="audio-diagnostic">Audio has not been activated.</p><button class="button button--secondary" type="button" data-action="enableAudio">Enable audio on this device</button></details>
+        <details class="settings-diagnostics"><summary>Audio troubleshooting</summary><div class="details-body"><p>Keep the page open and enable audio with a tap. Bluetooth can add output delay that browsers cannot measure accurately. Try wired or built-in speakers if devices sound misaligned.</p><p id="audio-diagnostic">Audio has not been activated.</p><button class="button button--secondary" type="button" data-action="enableAudio">Enable audio on this device</button></div></details>
       </section>
       <section id="settings-sync" class="settings-section" aria-labelledby="sync-heading"><h2 id="sync-heading">Synchronization</h2>
         <div class="setting-row"><div><label for="auto-sync">Automatic synchronization</label><p>Automatically align guest playback with the host. When off, host pause and departure still pause this device; use manual resync to align.</p></div><input id="auto-sync" type="checkbox" data-setting="autoSync" /></div>
         <div class="setting-row"><div><strong>Manual resync</strong><p id="settings-resync-help">Available to guests in an active room.</p></div><button id="settings-resync" class="button button--secondary" type="button" data-action="resync" disabled>Resync now</button></div>
         <div class="settings-status"><span class="eyebrow">Observed connection</span><p id="settings-network">Not in a room.</p></div>
-        <details class="settings-diagnostics"><summary>Advanced diagnostics</summary><dl id="advanced-diagnostics"><dt>Clock</dt><dd>Not in a room</dd></dl><p>Clock estimates assume symmetric network paths. Scheduling risk, output latency estimates and acoustic alignment are different quantities. Wi-Fi RSSI, band, channel and PHY rate are not available in ordinary browsers.</p></details>
+        <details class="settings-diagnostics"><summary>Advanced diagnostics</summary><div class="details-body"><dl id="advanced-diagnostics"><dt>Clock</dt><dd>Not in a room</dd></dl><p>Clock estimates assume symmetric network paths. Scheduling risk, output latency estimates and acoustic alignment are different quantities. Wi-Fi RSSI, band, channel and PHY rate are not available in ordinary browsers.</p></div></details>
       </section>
       <section id="settings-notifications" class="settings-section" aria-labelledby="notifications-heading"><h2 id="notifications-heading">Notifications</h2><p class="section-description">Choose which event messages appear on this device. Actionable errors remain visible.</p>
         <div class="setting-row"><label for="notify-room">Room joined / disconnected</label><input id="notify-room" type="checkbox" data-setting="notifyRoom" /></div>

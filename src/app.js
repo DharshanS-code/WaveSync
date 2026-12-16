@@ -37,7 +37,7 @@ export class WaveSync {
       repeat: ['off','all','one'].includes(readPreference('repeat')) ? readPreference('repeat') : 'off',
       shuffle: readPreference('shuffle') === 'true',
       signalUrl: CONFIG.signalUrl, signalingConfigured: Boolean(CONFIG.signalUrl), online: navigator.onLine, hostName: '',
-      canPrevious: false, canNext: false, installAvailable: false, updateAvailable: false };
+      canPrevious: false, canNext: false, installAvailable: false, updateAvailable: false, busy: null };
     this.settings = new SettingsController(this);
     this.ui.bind(this.handlers());
     this.ui.render(this.state);
@@ -67,8 +67,8 @@ export class WaveSync {
   }
   handlers() {
     const safe = fn => (...args) => { try { return Promise.resolve(fn(...args)).catch(error => this.fail(error)); } catch(error) { this.fail(error); } };
-    return { create: safe(name => this.connect(roomCode(), 'host', name)),
-      join: safe(code => this.connect(code, 'guest', document.getElementById('display-name').value)),
+    return { create: safe(name => this._runBusy('create', () => this.connect(roomCode(), 'host', name))),
+      join: safe(code => this._runBusy('join', () => this.connect(code, 'guest', document.getElementById('display-name').value))),
       leave: () => this.leave(), files: safe(files => this.addFiles(files)),
       play: safe(() => this.play()), pause: () => this.pause(),
       seek: safe(position => this.seek(position)), volume: value => this.settings.setVolume(value),
@@ -82,7 +82,7 @@ export class WaveSync {
       repeat: value => { savePreference('repeat', value); this.patch({ repeat: value }); this.renderQueue(); },
       shuffle: value => { savePreference('shuffle',value); this.patch({ shuffle:value }); this.renderQueue(); },
       copy: safe(() => this.copyInvite()), share: safe(() => this.shareInvite()),
-      demo: safe(() => this.startDemo()), shareSite: safe(() => this.shareSite()),
+      demo: safe(() => this._runBusy('demo', () => this.startDemo())), shareSite: safe(() => this.shareSite()),
       resync: safe(() => this.resync()), enableAudio: safe(() => this.enableAudio()),
       theme: value => { savePreference('theme',value); this.patch({ theme:value }); },
       accent: value => { savePreference('accent',value); this.patch({ accent:value }); },
@@ -93,6 +93,12 @@ export class WaveSync {
     (session ? this.sessionListeners : this.listeners).push(() => target.removeEventListener(type,fn));
   }
   patch(values) { Object.assign(this.state,values); this.ui.render(this.state); }
+  async _runBusy(kind, task) {
+    if (this.state.busy) return undefined;
+    this.patch({ busy: kind });
+    try { return await task(); }
+    finally { if (this.state.busy === kind) this.patch({ busy: null }); }
+  }
   fail(error) {
     const message = error?.message || String(error);
     this.ui.notify(message,true);
@@ -399,7 +405,7 @@ export class WaveSync {
     if (['localhost','127.0.0.1','[::1]'].includes(location.hostname)) url.searchParams.set('signal',this.state.signalUrl);
     return url.href;
   }
-  async copyInvite(){await navigator.clipboard.writeText(this.invite());this.ui.notify('Room invitation link copied.');}
+  async copyInvite(){await navigator.clipboard.writeText(this.invite());this.ui.notify('Room invitation link copied.');this.ui.confirmCopy?.();}
   async shareInvite(){const message='Join my music room on WaveSync. Made with WaveSync.';if(navigator.share){try{await navigator.share({title:'WaveSync',text:message,url:this.invite()});}catch(error){if(error.name!=='AbortError')throw error;}}else{await navigator.clipboard.writeText(`${message} ${this.invite()}`);this.ui.notify('Room invitation link copied.');}}
   async shareSite(){const message='WaveSync turns every device on your Wi-Fi into one synced speaker. Made with WaveSync.';const url=location.origin+location.pathname;if(navigator.share){try{await navigator.share({title:'WaveSync',text:message,url});}catch(error){if(error.name!=='AbortError')throw error;}return;}await navigator.clipboard.writeText(`${message} ${url}`);this.ui.notify('Share link copied.');}
   setMediaSession() {
@@ -450,7 +456,7 @@ export class WaveSync {
     this.audio.clear();this.audio.onEnded=null;this.cache.clear();this.store.clear();
     this.signal=this.peers=this.sync=null;this.epoch=this.activeId=this.hostId=null;
     this.fileBuffer=this.fileMeta=null;this.roster=[];this.seq=0;this.revision=0;
-    this.ui.reset();this.patch({screen:'home',role:null,code:'',connection:'disconnected',track:null,playing:false,loading:false,transfer:null,status:'',syncText:'Not in a room',canPrevious:false,canNext:false});
+    this.ui.reset();this.patch({screen:'home',role:null,code:'',connection:'disconnected',track:null,playing:false,loading:false,transfer:null,status:'',syncText:'Not in a room',canPrevious:false,canNext:false,busy:null});
     this.setMediaSession();
     const url=new URL(location.href);url.searchParams.delete('room');history.replaceState(null,'',url);
     if(wasInRoom)this.settings?.event('room','Left the room.');

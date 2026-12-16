@@ -1,6 +1,6 @@
 // WaveSync UI: DOM rendering and event delegation only. Audio and network state stay in app.js.
 import { qrSvg } from './qr.js';
-import { animateEntry, animateExit, reducedMotion } from './motion.js';
+import { animateEntry, animateExit, pulse, reducedMotion, stageBusy, swapIcon } from './motion.js';
 const byId = (id, root = document) => root.getElementById ? root.getElementById(id) : root.querySelector(`#${id}`);
 
 export function fmtTime(seconds) {
@@ -24,6 +24,9 @@ export class UI {
     this.role = null;
     this.dragId = null;
     this.toastTimer = null;
+    this.copyTimer = null;
+    this.copyPulse = null;
+    this.heroRevealTimer = null;
     this.baseRoutes = new Set(['home', 'room', 'settings', 'privacy']);
     this.routes = new Set(this.baseRoutes);
 
@@ -47,6 +50,14 @@ export class UI {
     this.drawerGeneration = 0;
     this._bindNavigation();
     this.launchMotion = animateEntry(byId('main-content', this.root), 'launch');
+    const hero = this.root.querySelector?.('.hero-stage');
+    if (hero && !reducedMotion()) {
+      hero.classList.add('is-revealing');
+      this.heroRevealTimer = setTimeout(() => {
+        this.heroRevealTimer = null;
+        hero.classList.remove('is-revealing');
+      }, 800);
+    }
   }
 
   bind(handlers = {}) {
@@ -162,9 +173,12 @@ export class UI {
     const banner = byId('active-room-banner', this.root);
     if (banner) banner.hidden = !active;
     const signalingUnavailable = next.signalingConfigured === false;
-    this._disabled('create-room', active || !next.online || signalingUnavailable);
-    this._disabled('join-room', active || !next.online || signalingUnavailable);
-    this._disabled('demo-room', active || !next.online || signalingUnavailable);
+    const busy = next.busy || null;
+    const homeUnavailable = active || !next.online || signalingUnavailable || Boolean(busy);
+    this._disabled('create-room', homeUnavailable);
+    this._disabled('join-room', homeUnavailable);
+    this._disabled('demo-room', homeUnavailable);
+    if (changed('busy')) this._renderBusy(busy);
     if (this.el['signaling-setup']) this.el['signaling-setup'].hidden = !signalingUnavailable;
     if (changed('role')) {
       this.role = next.role === 'host' ? 'host' : next.role === 'guest' ? 'guest' : null;
@@ -199,6 +213,8 @@ export class UI {
         this.el['play-toggle'].dataset.action = next.playing ? 'play' : 'play';
         this.el['play-toggle'].setAttribute('aria-label', next.playing ? 'Pause' : 'Play');
       }
+      const playIcons = this.el['play-toggle']?.querySelector?.('.icon-swap');
+      if (playIcons) swapIcon(playIcons, next.playing ? 'pause' : 'play');
       this.el['play-toggle-icon']?.setAttribute('href', next.playing ? '#icon-pause' : '#icon-play');
     }
     if (changed('loading') || trackChanged) {
@@ -270,7 +286,47 @@ export class UI {
     this.el.toast.classList.toggle('is-error', Boolean(error));
     this.el.toast.setAttribute('role', error ? 'alert' : 'status');
     this.el.toast.hidden = false;
+    this.el.toast.classList.remove('is-revealing');
+    void this.el.toast.offsetWidth;
+    this.el.toast.classList.add('is-revealing');
     this.toastTimer = setTimeout(() => { this.el.toast.hidden = true; }, error ? 5200 : 2800);
+  }
+
+  confirmCopy() {
+    const button = this.el['copy-room'];
+    if (!button) return;
+    swapIcon(button.querySelector('.icon-swap'), 'check');
+    clearTimeout(this.copyTimer);
+    this.copyPulse?.cancel();
+    this.copyPulse = pulse(button);
+    this.copyTimer = setTimeout(() => {
+      this.copyTimer = null;
+      this._resetCopyFeedback();
+    }, 1800);
+  }
+
+  _resetCopyFeedback() {
+    clearTimeout(this.copyTimer);
+    this.copyTimer = null;
+    this.copyPulse?.cancel();
+    this.copyPulse = null;
+    swapIcon(this.el['copy-room']?.querySelector('.icon-swap'), 'copy');
+  }
+
+  _renderBusy(busy = null) {
+    const create = this.el['create-room'];
+    const join = this.el['join-room'];
+    const demo = this.el['demo-room'];
+    stageBusy(create, busy === 'create');
+    stageBusy(join, busy === 'join');
+    stageBusy(demo, busy === 'demo');
+    this._text('create-room', busy === 'create' ? 'Creating room…' : 'Create a room');
+    this._text('join-room', busy === 'join' ? 'Joining room…' : 'Join room');
+    const demoLabel = demo?.querySelector('span');
+    if (demoLabel) {
+      const text = busy === 'demo' ? 'Loading demo…' : 'Try with a demo track';
+      if (demoLabel.textContent !== text) demoLabel.textContent = text;
+    }
   }
 
   renderDevices(devices = []) {
@@ -360,6 +416,7 @@ export class UI {
     if (this.el['audio-files']) this.el['audio-files'].value = '';
     if (this.el['transfer-state']) this.el['transfer-state'].hidden = true;
     if (this.el['audio-permission']) this.el['audio-permission'].hidden = true;
+    this._resetCopyFeedback();
     this._showScreen('home');
   }
 
@@ -367,6 +424,10 @@ export class UI {
     this.listeners.forEach(({ target, type, listener, options }) => target.removeEventListener(type, listener, options));
     this.listeners = [];
     clearTimeout(this.toastTimer);
+    clearTimeout(this.copyTimer);
+    clearTimeout(this.heroRevealTimer);
+    this.copyPulse?.cancel();
+    this.copyPulse = null;
     if (this.el.toast) this.el.toast.hidden = true;
     this._closeDrawer(false, true);
     // Teardown cancels intent; reduced-motion cleanup may complete valid intent.
@@ -622,7 +683,9 @@ export class UI {
   }
 
   _stopMotion() {
-    for (const handle of [this.pageMotion,this.launchMotion,this.drawerEntry,this.backdropEntry,this.dialogEntry]) handle?.cancel();
+    for (const handle of [this.pageMotion,this.launchMotion,this.drawerEntry,this.backdropEntry,this.dialogEntry,this.copyPulse]) handle?.cancel();
+    if (this.heroRevealTimer !== null) { clearTimeout(this.heroRevealTimer); this.heroRevealTimer = null; }
+    this.root.querySelectorAll?.('.hero-stage.is-revealing, .toast.is-revealing').forEach(element => element.classList.remove('is-revealing'));
     if (!this.drawerOpen) this._closeDrawer(false, true);
     if (this.dialogClosing) {
       this.dialogExit?.cancel(); this.dialogClosing = false;
