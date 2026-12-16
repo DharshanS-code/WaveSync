@@ -6,7 +6,10 @@ import {
   animateEntry,
   animateExit,
   cancelMotion,
-  reducedMotion
+  pulse,
+  reducedMotion,
+  stageBusy,
+  swapIcon
 } from '../src/motion.js';
 
 const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
@@ -228,6 +231,70 @@ test('a throwing completion callback still settles its controller', async () => 
   element.calls[0].animation.resolve();
   await controller.finished;
   assert.equal(controller.settled, true);
+});
+
+test('pulse is one-shot and does not animate when motion is reduced', async () => {
+  installEnvironment();
+  const element = fakeElement();
+  const controller = pulse(element);
+  assert.equal(element.calls.length, 1);
+  assert.deepEqual(element.calls[0].keyframes.map(frame => frame.transform), ['scale(1)', 'scale(1.06)', 'scale(1)']);
+  assert.equal(element.calls[0].options.fill, 'none');
+  element.calls[0].animation.resolve();
+  await controller.finished;
+
+  installEnvironment({ stored: true });
+  const reducedElement = fakeElement();
+  const reduced = pulse(reducedElement);
+  assert.equal(reducedElement.calls.length, 0);
+  assert.equal(reduced.settled, true);
+});
+
+test('swapIcon switches stacked icons and keeps immediate state for reduced motion', () => {
+  const icons = [
+    { dataset: { icon: 'copy', active: 'true' } },
+    { dataset: { icon: 'check', active: 'false' } }
+  ];
+  const wrapper = {
+    dataset: { state: 'copy' },
+    matches: () => false,
+    querySelectorAll: () => icons
+  };
+  assert.equal(swapIcon(wrapper, 'check'), true);
+  assert.equal(wrapper.dataset.state, 'check');
+  assert.deepEqual(icons.map(icon => icon.dataset.active), ['false', 'true']);
+  assert.equal(swapIcon(wrapper, 'check'), false);
+  assert.equal(swapIcon(null, 'copy'), false);
+});
+
+test('stageBusy marks and clears a control without changing its disabled state', () => {
+  const classes = new Set();
+  const attributes = new Map();
+  const element = {
+    dataset: {},
+    classList: { toggle: (name, active) => active ? classes.add(name) : classes.delete(name) },
+    setAttribute: (name, value) => attributes.set(name, value),
+    removeAttribute: name => attributes.delete(name)
+  };
+  assert.equal(stageBusy(element, true), true);
+  assert.ok(classes.has('is-busy'));
+  assert.equal(attributes.get('aria-busy'), 'true');
+  assert.equal(element.dataset.busy, 'true');
+  assert.equal('disabled' in element, false);
+  assert.equal(stageBusy(element, false), false);
+  assert.equal(classes.has('is-busy'), false);
+  assert.equal(attributes.has('aria-busy'), false);
+  assert.equal('busy' in element.dataset, false);
+});
+
+test('shared CSS offsets queue actions on coarse pointers and guards new motion effects', async () => {
+  const css = await readFile(new URL('../src/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /@media\s*\(pointer:\s*coarse\)[\s\S]*?\.queue-actions \.icon-button\s*\{[^}]*width:\s*44px/);
+  assert.match(css, /:focus-within/);
+  assert.match(css, /@keyframes\s+mask-reveal/);
+  assert.match(css, /data-reduced-motion="true"\] \*/);
+  assert.match(css, /@media\s*\(forced-colors:\s*active\)[\s\S]*?\.icon-swap/);
+  assert.doesNotMatch(css, /scale\(\.97\)/);
 });
 
 test('shared CSS excludes official support selectors and defines accessible motion tokens', async () => {
