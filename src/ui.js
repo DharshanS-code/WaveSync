@@ -27,6 +27,9 @@ export class UI {
     this.copyTimer = null;
     this.copyPulse = null;
     this.heroRevealTimer = null;
+    this.staggerTimer = null;
+    this.selects = new Map();
+    this.openSelect = null;
     this.baseRoutes = new Set(['home', 'room', 'settings', 'privacy']);
     this.routes = new Set(this.baseRoutes);
 
@@ -49,6 +52,7 @@ export class UI {
     this.view = 'home';
     this.drawerGeneration = 0;
     this._bindNavigation();
+    this._enhanceSelects();
     this.launchMotion = animateEntry(byId('main-content', this.root), 'launch');
     const hero = this.root.querySelector?.('.hero-stage');
     if (hero && !reducedMotion()) {
@@ -116,6 +120,7 @@ export class UI {
       } else if (action === 'shuffle') {
         this._call(action, control.checked);
       }
+      queueMicrotask(() => this._syncSelects());
     });
 
     this._listen(app, 'input', (event) => {
@@ -258,6 +263,7 @@ export class UI {
     if (byId('settings-shuffle', this.root)) byId('settings-shuffle', this.root).checked = Boolean(next.shuffle);
     if (next.settings) this.renderSettings(next.settings, next);
     this.last = next;
+    this._syncSelects();
   }
 
   progress(position, duration) {
@@ -426,6 +432,9 @@ export class UI {
     clearTimeout(this.toastTimer);
     clearTimeout(this.copyTimer);
     clearTimeout(this.heroRevealTimer);
+    clearTimeout(this.staggerTimer);
+    this.staggerTimer = null;
+    this._closeSelects();
     this.copyPulse?.cancel();
     this.copyPulse = null;
     if (this.el.toast) this.el.toast.hidden = true;
@@ -480,6 +489,7 @@ export class UI {
     });
     this._closeDrawer(false);
     if (changed) this.pageMotion = animateEntry(byId(`${screen}-screen`, this.root), 'page');
+    if (changed && screen === 'settings') this._staggerSettingsActions();
     requestAnimationFrame(() => {
       if (this.drawerOpen || this.view !== screen) return;
       const section = location.hash.split('/')[1];
@@ -555,9 +565,22 @@ export class UI {
     this._listen(byId('nav-close', this.root), 'click', () => this._closeDrawer());
     this._listen(byId('nav-backdrop', this.root), 'click', () => this._closeDrawer());
     this._listen(document, 'keydown', event => {
+      if (event.key === 'Escape' && this.openSelect) { this._closeSelects(true); return; }
       if (!this.drawerOpen) return;
       if (event.key === 'Escape') this._closeDrawer();
       if (event.key === 'Tab') this._trapFocus(event, byId('sidebar', this.root));
+    });
+    this._listen(document, 'pointerdown', event => {
+      if (!this.openSelect) return;
+      if (!this.openSelect.wrap.contains(event.target)) this._closeSelects();
+    });
+    this._listen(document, 'click', event => {
+      const label = event.target.closest?.('label[for]');
+      if (!label) return;
+      const state = this.selects.get(label.getAttribute('for'));
+      if (!state) return;
+      event.preventDefault();
+      if (!state.select.disabled) state.trigger.focus();
     });
     this._listen(window, 'resize', () => { if (innerWidth >= 960) this._closeDrawer(false, true); });
     const motionMedia = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -646,6 +669,7 @@ export class UI {
     const selector = byId('player-channel', this.root);
     if (selector && typeof state.channelSupported === 'boolean') selector.disabled = !state.channelSupported;
     if (state.channelHelp) this._text('channel-help', state.channelHelp);
+    this._syncSelects();
   }
 
   renderQR(id, text) {
@@ -656,10 +680,16 @@ export class UI {
     catch { container.textContent = 'QR unavailable. Use the copy or share action instead.'; }
   }
 
-  async confirm(title, description) {
+  async confirm(title, description, options = {}) {
     const dialog = byId('confirm-dialog', this.root);
-    if (dialog.open) return false;
+    if (!dialog || dialog.open) return false;
     this._text('confirm-title', title); this._text('confirm-description', description);
+    const confirmButton = byId('confirm-accept', this.root);
+    const cancelButton = byId('confirm-cancel', this.root) || dialog.querySelector?.('.dialog-cancel');
+    const confirmLabel = typeof options.confirmLabel === 'string' && options.confirmLabel.trim() ? options.confirmLabel.trim() : 'Confirm';
+    const cancelLabel = typeof options.cancelLabel === 'string' && options.cancelLabel.trim() ? options.cancelLabel.trim() : 'Cancel';
+    if (confirmButton) confirmButton.textContent = confirmLabel;
+    if (cancelButton) cancelButton.textContent = cancelLabel;
     const previous = document.activeElement;
     return new Promise(resolve => {
       const finish = () => { dialog.removeEventListener('close', finish); previous?.focus(); resolve(dialog.returnValue === 'confirm'); };
@@ -685,7 +715,9 @@ export class UI {
   _stopMotion() {
     for (const handle of [this.pageMotion,this.launchMotion,this.drawerEntry,this.backdropEntry,this.dialogEntry,this.copyPulse]) handle?.cancel();
     if (this.heroRevealTimer !== null) { clearTimeout(this.heroRevealTimer); this.heroRevealTimer = null; }
-    this.root.querySelectorAll?.('.hero-stage.is-revealing, .toast.is-revealing').forEach(element => element.classList.remove('is-revealing'));
+    if (this.staggerTimer !== null) { clearTimeout(this.staggerTimer); this.staggerTimer = null; }
+    this.root.querySelectorAll?.('.hero-stage.is-revealing, .toast.is-revealing, .settings-screen.is-staggering').forEach(element => element.classList.remove('is-revealing', 'is-staggering'));
+    this._closeSelects();
     if (!this.drawerOpen) this._closeDrawer(false, true);
     if (this.dialogClosing) {
       this.dialogExit?.cancel(); this.dialogClosing = false;
@@ -783,6 +815,221 @@ export class UI {
   _clearDragStyles() {
     this.dragId = null;
     this.root.querySelectorAll('.is-dragging, .is-drop-target').forEach((item) => item.classList.remove('is-dragging', 'is-drop-target'));
+  }
+
+  _staggerSettingsActions() {
+    const screen = byId('settings-screen', this.root);
+    if (!screen || typeof screen.querySelectorAll !== 'function') return;
+    clearTimeout(this.staggerTimer);
+    this.staggerTimer = null;
+    screen.classList.remove('is-staggering');
+    if (reducedMotion()) return;
+    const items = [...screen.querySelectorAll('.settings-index a, .settings-section .button')];
+    items.forEach((item, index) => item.style.setProperty('--stagger-index', String(index)));
+    // Force a restart frame so the entrance replays on each visit.
+    void screen.offsetWidth;
+    screen.classList.add('is-staggering');
+    const total = 320 + items.length * 55 + 260;
+    this.staggerTimer = setTimeout(() => {
+      this.staggerTimer = null;
+      screen.classList.remove('is-staggering');
+    }, total);
+  }
+
+  // Built-in dropdowns: native selects stay in the DOM as the value source,
+  // while a styled combobox/listbox pair provides the visible selection box.
+  _enhanceSelects() {
+    if (!this.root?.querySelectorAll) return;
+    const selects = [...this.root.querySelectorAll('#app select, select[data-action], select[data-setting]')];
+    for (const select of selects) {
+      if (!select || select.dataset.nativeEnhanced === 'true' || !select.parentNode) continue;
+      this._enhanceSelect(select);
+    }
+  }
+
+  _enhanceSelect(select) {
+    const id = select.id || `select-${this.selects.size + 1}`;
+    if (!select.id) select.id = id;
+    select.dataset.nativeEnhanced = 'true';
+    select.classList.add('select-native');
+    select.tabIndex = -1;
+    select.setAttribute('aria-hidden', 'true');
+
+    const wrap = document.createElement('div');
+    wrap.className = 'select-field';
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.id = `${id}-trigger`;
+    trigger.className = 'select-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', `${id}-menu`);
+    const label = this.root.querySelector?.(`label[for="${id}"]`);
+    if (label) {
+      if (!label.id) label.id = `${id}-label`;
+      trigger.setAttribute('aria-labelledby', `${label.id} ${id}-value`);
+    } else if (select.getAttribute('aria-label')) {
+      trigger.setAttribute('aria-label', select.getAttribute('aria-label'));
+    }
+    const value = document.createElement('span');
+    value.id = `${id}-value`;
+    value.className = 'select-value';
+    const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    chevron.setAttribute('aria-hidden', 'true');
+    chevron.setAttribute('class', 'select-chevron');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#icon-chevron-down');
+    chevron.append(use);
+    trigger.append(value, chevron);
+
+    const menu = document.createElement('ul');
+    menu.id = `${id}-menu`;
+    menu.className = 'select-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
+    wrap.append(trigger, menu);
+    select.parentNode.insertBefore(wrap, select);
+    wrap.append(select);
+
+    const state = { select, wrap, trigger, value, menu, options: [], activeIndex: -1 };
+    this.selects.set(id, state);
+    this._syncSelect(state);
+
+    this._listen(trigger, 'click', (event) => {
+      event.preventDefault();
+      if (this.openSelect === state) this._closeSelects();
+      else this._openSelect(state);
+    });
+    this._listen(trigger, 'keydown', (event) => this._selectKeydown(event, state));
+    this._listen(menu, 'click', (event) => {
+      const option = event.target.closest?.('[role="option"]');
+      if (!option || !menu.contains(option)) return;
+      event.preventDefault();
+      this._commitSelect(state, Number(option.dataset.index));
+    });
+    this._listen(menu, 'mousedown', (event) => event.preventDefault());
+    this._listen(select, 'change', () => { this._syncSelect(state); });
+  }
+
+  _syncSelect(state) {
+    if (!state?.select) return;
+    const options = [...state.select.options];
+    const selectedIndex = Math.max(0, state.select.selectedIndex);
+    state.options = options;
+    state.value.textContent = options[selectedIndex]?.textContent || '';
+    state.menu.replaceChildren();
+    options.forEach((option, index) => {
+      const item = document.createElement('li');
+      item.id = `${state.select.id}-option-${index}`;
+      item.className = 'select-option';
+      item.setAttribute('role', 'option');
+      item.dataset.index = String(index);
+      item.dataset.value = option.value;
+      item.setAttribute('aria-selected', String(index === selectedIndex));
+      item.textContent = option.textContent;
+      state.menu.append(item);
+    });
+    state.trigger.disabled = Boolean(state.select.disabled);
+    if (state.select.disabled) state.trigger.setAttribute('aria-disabled', 'true');
+    else state.trigger.removeAttribute('aria-disabled');
+    const label = this.root.querySelector?.(`label[for="${state.select.id}"]`);
+    if (label?.textContent) state.trigger.setAttribute('title', `${label.textContent.trim()}: ${options[selectedIndex]?.textContent || ''}`);
+  }
+
+  _syncSelects() {
+    if (!this.selects) return;
+    for (const state of this.selects.values()) this._syncSelect(state);
+  }
+
+  _openSelect(state) {
+    if (!state || state.select.disabled) return;
+    if (this.openSelect && this.openSelect !== state) this._closeSelects();
+    this._syncSelect(state);
+    state.menu.hidden = false;
+    state.trigger.setAttribute('aria-expanded', 'true');
+    state.wrap.classList.add('is-open');
+    this.openSelect = state;
+    const index = Math.max(0, state.select.selectedIndex);
+    this._highlightOption(state, index);
+  }
+
+  _closeSelects(restoreFocus = false) {
+    const state = this.openSelect;
+    if (!state) return;
+    state.menu.hidden = true;
+    state.trigger.setAttribute('aria-expanded', 'false');
+    state.wrap.classList.remove('is-open');
+    state.trigger.removeAttribute('aria-activedescendant');
+    state.options.forEach(option => option.classList.remove('is-active'));
+    state.activeIndex = -1;
+    this.openSelect = null;
+    if (restoreFocus) state.trigger.focus();
+  }
+
+  _highlightOption(state, index) {
+    if (!state.options.length) return;
+    const safe = Math.max(0, Math.min(state.options.length - 1, index));
+    state.activeIndex = safe;
+    state.options.forEach((option, optionIndex) => {
+      const item = state.menu.children[optionIndex];
+      if (!item) return;
+      item.classList.toggle('is-active', optionIndex === safe);
+      if (optionIndex === safe) item.setAttribute('aria-selected', 'true');
+      else item.setAttribute('aria-selected', String(optionIndex === state.select.selectedIndex));
+    });
+    const active = state.menu.children[safe];
+    if (active) {
+      state.trigger.setAttribute('aria-activedescendant', active.id);
+      active.scrollIntoView?.({ block: 'nearest' });
+    }
+  }
+
+  _commitSelect(state, index) {
+    if (!state || !Number.isFinite(index) || !state.options[index]) {
+      this._closeSelects(true);
+      return;
+    }
+    const value = state.options[index].value;
+    this._closeSelects(true);
+    if (state.select.value === value) { this._syncSelect(state); return; }
+    state.select.value = value;
+    this._syncSelect(state);
+    state.select.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  _selectKeydown(event, state) {
+    const key = event.key;
+    if (this.openSelect === state) {
+      if (key === 'ArrowDown') { event.preventDefault(); this._highlightOption(state, state.activeIndex + 1); }
+      else if (key === 'ArrowUp') { event.preventDefault(); this._highlightOption(state, state.activeIndex - 1); }
+      else if (key === 'Home') { event.preventDefault(); this._highlightOption(state, 0); }
+      else if (key === 'End') { event.preventDefault(); this._highlightOption(state, state.options.length - 1); }
+      else if (key === 'Enter' || key === ' ') { event.preventDefault(); this._commitSelect(state, state.activeIndex); }
+      else if (key === 'Escape') { event.preventDefault(); event.stopPropagation(); this._closeSelects(true); }
+      else if (key === 'Tab') { this._closeSelects(); }
+      return;
+    }
+    if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === ' ') {
+      event.preventDefault();
+      this._openSelect(state);
+      if (key === 'ArrowUp') this._highlightOption(state, state.options.length - 1);
+      if (key === 'Home') this._highlightOption(state, 0);
+      return;
+    }
+    if (key === 'Home' || key === 'End') { event.preventDefault(); this._openSelect(state); if (key === 'End') this._highlightOption(state, state.options.length - 1); return; }
+    if (key === 'Escape') return;
+    if (key.length === 1 && /\S/.test(key)) {
+      const lower = key.toLowerCase();
+      const start = state.select.selectedIndex + 1;
+      for (let offset = 0; offset < state.options.length; offset += 1) {
+        const index = (start + offset) % state.options.length;
+        if (state.options[index].textContent.trim().toLowerCase().startsWith(lower)) {
+          event.preventDefault();
+          this._commitSelect(state, index);
+          break;
+        }
+      }
+    }
   }
 
   _trapFocus(event, container) {
