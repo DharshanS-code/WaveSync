@@ -6,6 +6,7 @@ import { NetworkQuality } from './network-quality.js';
 import { TrackStore, BufferCache } from './track-store.js';
 import { UI } from './ui.js';
 import { SettingsController } from './settings-controller.js';
+import { RoomStore } from './room-store.js';
 import { DEPLOYMENT } from './deployment.js';
 import { validCode, validTrack, validTimeline } from '../shared/protocol.js';
 
@@ -28,6 +29,7 @@ export class WaveSync {
     this.epoch = null; this.activeId = null; this.hostId = null;
     this.fileBuffer = null; this.fileMeta = null; this.roster = [];
     this.decodeChain = Promise.resolve(); this.listeners = []; this.sessionListeners = [];
+    this.roomStore = new RoomStore(); this.roomSession = 0; this.leaveRequest = null; this.leaving = false; this.historyGuard = false;
     this.state = { screen: 'home', role: null, name: readPreference('name', ''), code: '',
       connection: 'disconnected', track: null, playing: false, loading: false,
       audioEnabled: false, transfer: null, status: '', syncText: 'Not in a room',
@@ -48,10 +50,18 @@ export class WaveSync {
     this.loadBuildInfo();
     const query = new URLSearchParams(location.search);
     const invite = query.get('room');
+    const hint = this.roomStore.restoreHint();
     if (invite) document.getElementById('join-code').value = invite.toUpperCase();
-    this.listen(window, 'online', () => this.patch({ online: true }));
-    this.listen(window, 'offline', () => this.patch({ online: false }));
-    this.listen(window, 'pagehide', () => this.leave());
+    else if (hint?.role === 'guest' && hint.code) document.getElementById('join-code').value = hint.code;
+    this.listen(window, 'online', () => { this.patch({ online: true }); this.syncStore({ connection: this.state.connection === 'disconnected' ? 'disconnected' : this.state.connection }); });
+    this.listen(window, 'offline', () => { this.patch({ online: false }); if (this.state.role) this.syncStore({ connection: 'reconnecting' }); });
+    this.listen(window, 'pagehide', () => this.leave('pagehide'));
+    this.listen(window, 'beforeunload', event => {
+      if (!this.state.role || this.leaving) return;
+      event.preventDefault();
+      event.returnValue = '';
+    });
+    this.listen(window, 'popstate', () => this.backNavigation());
     this.listen(document, 'keydown', event => this.shortcut(event));
     this.listen(this.quality, 'change', () => this.networkStatus());
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -69,7 +79,7 @@ export class WaveSync {
     const safe = fn => (...args) => { try { return Promise.resolve(fn(...args)).catch(error => this.fail(error)); } catch(error) { this.fail(error); } };
     return { create: safe(name => this._runBusy('create', () => this.connect(roomCode(), 'host', name))),
       join: safe(code => this._runBusy('join', () => this.connect(code, 'guest', document.getElementById('display-name').value))),
-      leave: () => this.leave(), files: safe(files => this.addFiles(files)),
+      leave: () => this.requestLeave(), files: safe(files => this.addFiles(files)),
       play: safe(() => this.play()), pause: () => this.pause(),
       seek: safe(position => this.seek(position)), volume: value => this.settings.setVolume(value),
       setting: safe((key, value) => this.settings.change(key, value)),
@@ -127,7 +137,10 @@ export class WaveSync {
     const cfg={...CONFIG,networkQuality:this.quality};
     this.signal=new SignalClient(this.state.signalUrl,cfg);
     this.peers=new PeerManager(this.signal,cfg);
-    this.patch({screen:'room',role,code,name:String(name||role).trim().slice(0,40),connection:'connecting',
+    const roomName = String(name||role).trim().slice(0,40);
+    const stored = this.roomStore.start({ role, code, name: roomName, hostName: role === 'host' ? roomName : '', signalUrl: this.state.signalUrl });
+    this.roomSession = stored?.session || 0;
+    this.patch({screen:'room',role,code,name:roomName,connection:'connecting',
       track:null,playing:false,loading:false,transfer:null,status:'Connecting to the room…',homeError:'',hostName:role==='host'?name:'Unknown'});
     savePreference('name',this.state.name);
     if(role==='guest'){
@@ -143,11 +156,12 @@ export class WaveSync {
     const on=(target,type,fn)=>this.listen(target,type,event=>{if(session===this.session)fn(event.detail);},true);
     on(this.signal,role==='host'?'created':'joined',welcome=>this.welcome(welcome));
     on(this.signal,'clock',()=>{ this.networkStatus(); if(role==='host')this.publishTimeline(); else if(this.activeId)this.activateGuest(this.activeId); });
-    on(this.signal,'reconnecting',()=>{ this.patch({connection:'reconnecting',status:'Signaling interrupted. Reconnecting…'}); this.settings.event('reconnect','Reconnecting to the room…'); });
+    on(this.signal,'reconnecting',()=>{ this.patch({connection:'reconnecting',status:'Signaling interrupted. Reconnecting…'}); this.syncStore({ connection:'reconnecting' }); this.settings.event('reconnect','Reconnecting to the room…'); });
     on(this.signal,'ws-close',()=>{
       this.quality.setInterrupted(true); this.audio.pause(); this.sync?.stop(); this.revision++;
       this.hostAvailable = false; ++this.transport;
       if (this.sync) this.sync.timeline = null;
+      this.syncStore({ connection:'reconnecting' });
       this.patch({connection:'reconnecting',playing:false,status:'Signaling lost. Playback paused until recovery.'});
       this.settings.event('room','Room connection lost. Playback paused.');
     });
@@ -163,6 +177,7 @@ export class WaveSync {
       this.hostAvailable = false;
       this.sync?.stop();this.audio.pause();
       if (this.sync) this.sync.timeline = null;
+      this.syncStore({ connection: message.recovering ? 'reconnecting' : 'disconnected' });
       this.patch({playing:false,connection:message.recovering?'reconnecting':'disconnected',status:message.recovering?'Host disconnected. Waiting for recovery…':'Host left the room. You can leave and join another room.'});
       this.settings.event('room',message.recovering?'Host disconnected. Waiting for recovery.':'Host left the room.');
     });
@@ -170,6 +185,7 @@ export class WaveSync {
       this.hostId=message.host||message.id||this.hostId;
       this.hostAvailable = true;
       if (this.sync) this.sync.timeline = null;
+      this.syncStore({ connection:'connected', hostId:this.hostId || '' });
       this.patch({connection:'connected',status:'Host restored. Rebuilding the audio connection…'});
       this.settings.event('reconnect','Host restored. Rebuilding audio connection.');
       if(message.track)this.control({from:this.hostId,data:message.track});
@@ -182,7 +198,7 @@ export class WaveSync {
       if(role==='host'&&this.fileBuffer&&this.fileMeta){
         peer.sendFile(this.fileBuffer,this.fileMeta).catch(error=>this.fail(error));
         this.signal.control(this.fileMeta);this.publishTimeline();
-      }else this.patch({connection:'connected',status:this.state.track?'Preparing audio…':'Connected. Waiting for the host to select music.'});
+      }else { this.syncStore({ connection:'connected' }); this.patch({connection:'connected',status:this.state.track?'Preparing audio…':'Connected. Waiting for the host to select music.'}); }
     });
     on(this.peers,'dc-close',()=>this.renderDevices());
     on(this.peers,'file-start',({id,meta})=>{
@@ -197,9 +213,10 @@ export class WaveSync {
     on(this.peers,'p2p-latency',event=>{this.quality.peerSample(event);this.sync?.reportP2pSample(event.rtt);});
     this.audio.onEnded=()=>{if(this.state.role==='host')this.adjacent(1,true).catch(error=>this.fail(error));};
     this.signal.connect(code,role,this.state.name);
+    if (!this.historyGuard) { this.historyGuard = true; try { history.pushState({ ...(history.state || {}), wavesyncRoomGuard: true }, '', location.href); } catch { /* History is optional. */ } }
     this.audio.resume().then(()=>{if(session===this.session)this.patch({audioEnabled:true});})
       .catch(()=>{if(session===this.session)this.patch({audioEnabled:false});});
-    this.heartbeat=setInterval(()=>this.publishTimeline(),CONFIG.timelineHeartbeatMs);
+    this.heartbeat=setInterval(()=>{ this.publishTimeline(); if (this.roomStore.prune()) this.roomSession = 0; },CONFIG.timelineHeartbeatMs);
     this.uiTick=setInterval(()=>{
       if(document.visibilityState!=='hidden') {
         this.ui.progress(this.audio.position(),this.audio.duration);
@@ -215,8 +232,10 @@ export class WaveSync {
     this.hostAvailable = this.state.role === 'host' || this.roster.some(p => p.id === this.hostId && p.online !== false);
     if (this.sync) this.sync.timeline = null;
     this.seq=Math.max(this.seq,welcome.timeline?.seq||0);
+    const hostName=this.roster.find(p=>p.id===this.hostId)?.name|| (this.state.role==='host'?this.state.name:'Host');
+    this.syncStore({ connection:'connected', epoch:this.epoch||'', hostId:this.hostId||'', hostName });
     this.patch({connection:'connected',status:this.state.role==='host'?'Room created. Add local audio to begin.':'Joined. Connecting directly to the host…',
-      hostName:this.roster.find(p=>p.id===this.hostId)?.name|| (this.state.role==='host'?this.state.name:'Host')});
+      hostName});
     this.renderDevices();
     if(this.state.role==='guest'){
       if(welcome.track)this.control({from:this.hostId,data:welcome.track});
@@ -445,21 +464,60 @@ export class WaveSync {
   }
   async install(){if(!this.installPrompt)return;await this.installPrompt.prompt();await this.installPrompt.userChoice;this.installPrompt=null;this.patch({installAvailable:false});}
   async update(){if(this.signal)throw new Error('Leave the room before installing the update to avoid interrupting audio.');if(this.registration?.waiting){this.updating=true;this.registration.waiting.postMessage({type:'ACTIVATE_UPDATE'});}}
-  leave() {
+  syncStore(values = {}) {
+    if (!this.roomSession) return null;
+    return this.roomStore.update(this.roomSession, values);
+  }
+  async backNavigation() {
+    // Browser Back from the room screen asks first. Re-arm the history guard so
+    // repeated Back presses stay inside the app while the room is active.
+    if (!this.state.role || this.leaving || this.ui.view !== 'room') return;
+    try { history.pushState({ ...(history.state || {}), wavesyncRoomGuard: true }, '', location.href); } catch { /* History is optional. */ }
+    await this.requestLeave('back');
+  }
+  requestLeave(source = 'action') {
+    if (this.leaveRequest) return this.leaveRequest;
+    if (!this.state.role) { this.leave(source); return Promise.resolve(true); }
+    const role = this.state.role;
+    const code = this.state.code || '';
+    const hostName = this.state.hostName && this.state.hostName !== 'Unknown' ? this.state.hostName : 'the host';
+    const title = role === 'host' ? 'End this room for everyone?' : `Leave ${hostName}'s room?`;
+    const description = role === 'host'
+      ? `You are hosting room ${code}. If you leave, every connected guest is disconnected and the room closes. The code will no longer work and guests must create or join a new room.`
+      : `You will disconnect from room ${code} hosted by ${hostName}. Playback stops on this device. You can join again later with the code if the room is still active.`;
+    const task = (async () => {
+      let accepted = false;
+      try {
+        accepted = await this.ui.confirm(title, description, { confirmLabel: 'Leave Room', cancelLabel: 'Stay' });
+      } catch { accepted = false; }
+      if (!accepted || this.leaving || this.state.role !== role) return false;
+      this.leave(source);
+      return true;
+    })();
+    this.leaveRequest = task;
+    task.finally(() => { if (this.leaveRequest === task) this.leaveRequest = null; });
+    return task;
+  }
+  leave(reason = 'left') {
+    if (this.leaving) return;
+    this.leaving = true;
+    try {
     const wasInRoom = Boolean(this.state.role);
     ++this.session;++this.selection;++this.transport;this.hostAvailable=false;
     this.pendingDecodeIds.clear();this.decodeChain=Promise.resolve();
     clearInterval(this.heartbeat);clearInterval(this.uiTick);
     this.sessionListeners.splice(0).forEach(off=>off());
     this.sync?.destroy();this.peers?.destroy?.();this.peers?.closeAll();
+    if (this.roomSession) { this.roomStore.end(this.roomSession, reason); this.roomSession = 0; }
     this.signal?.send({t:'leave'});this.signal?.close();
     this.audio.clear();this.audio.onEnded=null;this.cache.clear();this.store.clear();
     this.signal=this.peers=this.sync=null;this.epoch=this.activeId=this.hostId=null;
-    this.fileBuffer=this.fileMeta=null;this.roster=[];this.seq=0;this.revision=0;
+    this.fileBuffer=this.fileMeta=null;this.roster=[];this.seq=0;this.revision=0;this.historyGuard=false;
     this.ui.reset();this.patch({screen:'home',role:null,code:'',connection:'disconnected',track:null,playing:false,loading:false,transfer:null,status:'',syncText:'Not in a room',canPrevious:false,canNext:false,busy:null});
     this.setMediaSession();
-    const url=new URL(location.href);url.searchParams.delete('room');history.replaceState(null,'',url);
+    const url=new URL(location.href);url.searchParams.delete('room');url.hash='#home';history.replaceState(null,'',url);
     if(wasInRoom)this.settings?.event('room','Left the room.');
+    } finally { this.leaving = false; }
   }
-  async destroy(){if(this.destroyed)return;this.destroyed=true;this.extensions?.forEach(extension=>extension.destroy?.());this.leave();this.listeners.splice(0).forEach(off=>off());this.quality.destroy();this.ui.destroy();await this.audio.dispose();}
+  async destroy(){if(this.destroyed)return;this.destroyed=true;this.extensions?.forEach(extension=>extension.destroy?.());this.leave('destroy');this.roomStore.destroy();this.listeners.splice(0).forEach(off=>off());this.quality.destroy();this.ui.destroy();await this.audio.dispose();}
 }

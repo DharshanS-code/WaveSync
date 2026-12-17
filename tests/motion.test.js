@@ -289,7 +289,7 @@ test('stageBusy marks and clears a control without changing its disabled state',
 
 test('shared CSS offsets queue actions on coarse pointers and guards new motion effects', async () => {
   const css = await readFile(new URL('../src/styles.css', import.meta.url), 'utf8');
-  assert.match(css, /@media\s*\(pointer:\s*coarse\)[\s\S]*?\.queue-actions \.icon-button\s*\{[^}]*width:\s*44px/);
+  assert.match(css, /@media\s*\(pointer:\s*coarse\)[\s\S]*?\.queue-actions \.icon-button\s*\{[^}]*width:\s*2\.75rem/);
   assert.match(css, /:focus-within/);
   assert.match(css, /@keyframes\s+mask-reveal/);
   assert.match(css, /data-reduced-motion="true"\] \*/);
