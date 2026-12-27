@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.6.0 — 2026-12-27
+
+### Added
+- Rebuilt the player/room interface with refreshed responsive styling, palette-only gradients, custom select controls, staggered Settings Quick Actions, updated coral brand assets and a bundled demo track.
+- Added local room-store restoration hints and role-specific confirmation before leaving or ending a room, including a browser Back guard.
+- Added invite-copy confirmation, icon crossfades, focus edges, busy states and larger queue touch targets, with reduced-motion support.
+- Added full-file SHA-256 digest attachment and verification for host-to-guest transfers when Web Crypto is available.
+- Added 14 regression tests for signaling validation, room sweep/credential bounds, transfer integrity, peer teardown, digest caching and UI contrast (146 tests total).
+
+### Changed
+- Refined page, drawer and confirmation motion to opacity/transform transitions and responsive CSS units.
+- Updated README, deployment guidance and release audit/quality reports for the 1.6.0 scope.
+- Official creator support remains controlled by `config/features.json`; self-hosted builds continue to omit official-only support modules.
+
+### Fixed
+- Restored dark-theme empty-room artwork selection.
+- Corrected light/dark accent and gradient contrast so button labels meet WCAG AA.
+- Emitted roster updates when expired participants or hosts are swept, and expired hosts only once.
+- Cleaned up peer timers, queued ICE candidates, data channels and handlers during teardown; simplified socket close handling.
+- Validated optional transfer SHA-256 metadata before sending or receiving it.
+
+### Security
+- Hardened the local dev signaling server against malformed `Host` headers, non-GET health requests and disallowed WebSocket origins.
+- Enforced GET-only health/room routes, WebSocket upgrade validation, invalid room-code rejection and `cache-control: no-store` responses in the Worker and Durable Object while preserving cross-origin signaling.
+- Bounded registration resume credentials (`id` and `token`) before participant lookup.
+
 ## 1.5.0 — 2026-11-18 (release candidate)
 
 - Redesigned the mobile-first listening interface, original identity assets, desktop navigation and accessible mobile drawer.

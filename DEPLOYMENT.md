@@ -39,7 +39,7 @@ The repository currently serves Pages from `main` at `/` using the legacy branch
 2. Deploy and verify the matching Cloudflare Worker from the PR branch (below). Do not advertise the new frontend before this step.
 3. Switch the repository's Pages source to GitHub Actions. This setting change can be made through GitHub's web UI without storing a deployment token.
 4. Merge the PR when ready. `.github/workflows/pages.yml` tests and builds on Ubuntu/Node 22, selects official only when `github.repository` exactly matches `DharshanS-code/WaveSync` (all forks select self-hosted), uploads only `dist/<selected-profile>/`, and publishes through the `github-pages` environment. PR runs verify but do not deploy.
-5. Wait for **Verify and publish WaveSync** to finish. Confirm the Pages environment URL; the existing project URL is `https://dharshans-code.github.io/WaveSync/`.
+5. Wait for **Verify and publish WaveSync** to finish. Confirm the Pages environment URL and the custom domain `https://wavesync.co.in/` (`CNAME`).
 6. Open the app in a fresh browser context, create/join on two devices, select an audio file, and verify playback/pause/reconnect. Existing PWA clients should leave their room before applying the update.
 
 If `github-pages` environment approval is configured, approve the deployment in Actions. A manual workflow run on `main` can republish the latest verified artifact; runs on other branches do not deploy.

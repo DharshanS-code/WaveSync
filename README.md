@@ -12,7 +12,7 @@
 
 <br />
 
-<a href="https://dharshans-code.github.io/WaveSync/">
+<a href="https://wavesync.co.in/">
   <img src="https://img.shields.io/badge/%F0%9F%8C%90_Open_Website-WaveSync-FF7A66?style=for-the-badge&labelColor=1E2327" alt="Open Website" />
 </a>
 &nbsp;
@@ -50,6 +50,8 @@
 
 WaveSync is a mobile-first music PWA. A host selects local audio, guests receive it directly over encrypted WebRTC, and a host-authoritative timeline coordinates playback. No accounts or server-side audio upload. Actual acoustic synchronization depends on browser, device, network and output route; perfect or submillisecond accuracy is not guaranteed.
 
+**Live site:** [https://wavesync.co.in/](https://wavesync.co.in/)
+
 ```mermaid
 flowchart LR
     H["🎧 Host<br/>local audio · host-authoritative timeline"]
@@ -76,7 +78,8 @@ flowchart LR
 - 🎧 Local browser-decoded audio with bounded current/next caching.
 - 🎶 Playlist append, track selection, previous/next, removal and keyboard/pointer reordering; repeat and shuffle.
 - 🎛️ Host-only transport controls; guest local volume, explicit audio activation and manual resync.
-- 🔁 Stable track/transfer identity, serialized file transfer and backpressure/resource limits.
+- 🔁 Stable track/transfer identity, serialized file transfer, backpressure/resource limits and full-file SHA-256 verification when Web Crypto is available.
+- 🚪 Role-specific confirmation before leaving or ending a room, with a browser Back guard and a local room restoration hint.
 - 🔄 Live-room identity resume, peer rebuilding, authoritative pause on host loss and deliberate re-entry after expired recovery.
 - 🎨 Original responsive music interface, light/dark/system themes and accents, accessible labels/focus/live errors, safe-area and reduced-motion support.
 - 📊 Estimated clock/output diagnostics and adaptive delivery buffering; unavailable Wi-Fi hardware information is explicitly not fabricated.
@@ -110,6 +113,8 @@ npm run lint
 npm run build
 npm run test:browser
 ```
+
+Additional local Chromium QA: `node scripts/redesign-browser.mjs` and `node scripts/profile-browser.mjs`; on Android/PRoot prefix with `WAVESYNC_PROOT_BROWSER=1`. See [TESTING.md](TESTING.md) for coverage and limitations.
 
 > [!IMPORTANT]
 > The `lint` command verifies syntax/imports/assets, not ESLint or static types. Ordinary `npm run build` produces the neutral **`dist/self-hosted/`** artifact. `npm run build:official` explicitly produces **`dist/official/`**. Each has its own content-derived service-worker revision and exact SHA-256 inventory. Deploy **only the selected child directory**, never the parent `dist/`, legacy files or repository root. Rebuild after editing source; the profile server serves built files.
@@ -188,7 +193,7 @@ Ordinary browsers do not expose RSSI, Wi-Fi link speed, frequency band/channel, 
 
 Server validates host role/identity, host↔guest signaling, epochs, track identity, sequences and bounded payloads. File and decoded-memory budgets help low-memory devices, but decode checking occurs after the browser allocates PCM. Signaling carries metadata/names and coordination; audio remains direct P2P. Local preferences/history remain in the current browser and can be cleared using site-data controls.
 
-Room resume is in-memory and time-limited. Node/Cloudflare object restart loses room state and requires a fresh room. Offline shell does not mean offline room functionality. Background playback, mobile interruptions, real Wi-Fi/output-device conditions and acoustic divergence need physical testing.
+Room resume is in-memory and time-limited. Leaving or ending a room requires confirmation; browser navigation is guarded while a room is active. Node/Cloudflare object restart loses room state and requires a fresh room. Offline shell does not mean offline room functionality. Background playback, mobile interruptions, real Wi-Fi/output-device conditions and acoustic divergence need physical testing.
 
 <p align="right"><sub><a href="#wavesync">↑ Back to top</a></sub></p>
 
@@ -198,7 +203,9 @@ Room resume is in-memory and time-limited. Node/Cloudflare object restart loses 
 - 🛠️ [Development and PRoot environment](DEVELOPMENT.md)
 - 🧪 [Tests and physical-device acceptance matrix](TESTING.md)
 - 🚢 [Deployment and protocol migration](DEPLOYMENT.md)
-- 📝 [Unreleased engineering changes](CHANGELOG.md)
+- 📝 [Release history and changes](CHANGELOG.md)
+- 🔐 [Security audit](SECURITY-AUDIT.md)
+- 🧭 [Quality and verification report](QUALITY-REPORT.md)
 
 <p align="right"><sub><a href="#wavesync">↑ Back to top</a></sub></p>
 
@@ -210,7 +217,7 @@ Room resume is in-memory and time-limited. Node/Cloudflare object restart loses 
 
 <br />
 
-<a href="https://dharshans-code.github.io/WaveSync/">
+<a href="https://wavesync.co.in/">
   <img src="https://img.shields.io/badge/%F0%9F%8C%90_Open_Website-WaveSync-FF7A66?style=for-the-badge&labelColor=1E2327" alt="Open Website" />
 </a>
 
