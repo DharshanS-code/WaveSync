@@ -10,9 +10,21 @@ import { LIMITS, validCode } from '../shared/protocol.js';
 const HEARTBEAT_MS = 30_000;
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
 
-function json(response, status, body) {
-  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+function json(response, status, body, headers = {}) {
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
   response.end(JSON.stringify(body));
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function originAllowed(request, url) {
+  const origin = request.headers.origin;
+  if (!origin) return true;
+  let parsed;
+  try { parsed = new URL(origin); } catch { return false; }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  return parsed.hostname === url.hostname
+    || (LOOPBACK_HOSTS.has(parsed.hostname) && LOOPBACK_HOSTS.has(url.hostname));
 }
 
 function applyEffects(effects) {
@@ -35,8 +47,16 @@ export function createDevServer({
 } = {}) {
   const rooms = new Map();
   const server = http.createServer((request, response) => {
-    const url = new URL(request.url || '/', `http://${request.headers.host || host}`);
-    if (request.method === 'GET' && url.pathname === '/api/health') {
+    let url;
+    try { url = new URL(request.url || '/', `http://${request.headers.host || host}`); } catch {
+      json(response, 400, { ok: false, error: 'Bad request' });
+      return;
+    }
+    if (url.pathname === '/api/health') {
+      if (request.method !== 'GET') {
+        json(response, 405, { ok: false, error: 'Method not allowed' }, { allow: 'GET' });
+        return;
+      }
       json(response, 200, { ok: true, service: 'wavesync-signal' });
       return;
     }
@@ -63,6 +83,10 @@ export function createDevServer({
     const code = url.searchParams.get('code') || '';
     if (url.pathname !== '/api/room') {
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (!originAllowed(request, url)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
     if (!validCode(code)) {

@@ -310,14 +310,13 @@ export class SignalClient extends EventTarget {
     this._stopClock();
   }
 
-  _clearSocket(close = true) {
+  _clearSocket(_close = true) {
     ++this._generation;
     const socket = this.ws;
     this.ws = null;
     this.registered = false;
     this._clearConnectionTimers();
-    if (close) { try { socket?.close(); } catch {} }
-    else { try { socket?.close(); } catch {} }
+    try { socket?.close(); } catch {}
   }
 
   close() {
@@ -536,13 +535,19 @@ class Peer {
   close() {
     if (this._closed) return;
     this._closed = true;
-    clearInterval(this._pingTimer);
-    clearTimeout(this._disconnectTimer);
+    clearInterval(this._pingTimer); this._pingTimer = null;
+    clearTimeout(this._disconnectTimer); this._disconnectTimer = null;
     this._pings.clear();
+    this._iceQueue = [];
     this.transfer?.close(new Error('Peer closed'));
     this.transfer = null;
-    try { this.dc?.close(); } catch {}
-    try { this.dcFast?.close(); } catch {}
+    const dc = this.dc, dcFast = this.dcFast;
+    this.dc = null; this.dcFast = null;
+    for (const channel of [dc, dcFast]) {
+      if (!channel) continue;
+      try { channel.onopen = channel.onclose = channel.onerror = channel.onmessage = null; } catch {}
+      try { channel.close(); } catch {}
+    }
     try { this.pc.close(); } catch {}
     this.pc.onicecandidate = this.pc.onconnectionstatechange = this.pc.ondatachannel = null;
   }

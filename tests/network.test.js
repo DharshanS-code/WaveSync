@@ -240,3 +240,67 @@ test('host-restored asks guest signaling to reconnect and rebuild lifecycle', ()
   assert.equal(signal.reconnects, 1);
   manager.destroy();
 });
+
+test('_clearSocket increments generation, closes the socket, and clears timers and probes', () => {
+  FakeWebSocket.instances.length = 0;
+  const client = new SignalClient('ws://example.test/api', wsCfg());
+  client.clock = new FakeClock();
+  client.connect('ABCD', 'guest', 'Alice');
+  const socket = FakeWebSocket.instances[0];
+  socket.open();
+  socket.receive(registration());
+  assert.ok(client._clockTimer);
+  const staleClose = socket.onclose;
+  const generation = client._generation;
+  client._clearSocket();
+  assert.equal(client._generation, generation + 1);
+  assert.equal(client.ws, null);
+  assert.equal(client.registered, false);
+  assert.equal(client._clockTimer, null);
+  assert.equal(client._burstTimer, null);
+  assert.equal(client._probes.size, 0);
+  assert.equal(socket.readyState, 3);
+  staleClose();
+  assert.equal(client._retryTimer, null);
+  client.close();
+});
+
+test('closing a peer tears down channels, handlers, transfers, and ping timers', async () => {
+  FakePeerConnection.instances.length = 0;
+  const signal = new FakeSignal('host', 'host');
+  const manager = new PeerManager(signal, { RTCPeerConnection: FakePeerConnection });
+  signal.emit('created', { peers: [{ id: 'g1', role: 'guest', name: 'One' }] });
+  await new Promise((resolve) => setImmediate(resolve));
+  const peer = manager.peers.get('g1');
+  assert.ok(peer);
+  const { pc } = peer;
+  const dc = pc.channels.find((channel) => channel.label === 'wavesync');
+  const fast = pc.channels.find((channel) => channel.label === 'wavesync-fast');
+  dc.readyState = 'open';
+  fast.readyState = 'open';
+  dc.onopen();
+  fast.onopen();
+  assert.ok(peer.transfer);
+  assert.ok(peer._pingTimer);
+
+  peer.close();
+  assert.equal(pc.closed, true);
+  assert.equal(peer.dc, null);
+  assert.equal(peer.dcFast, null);
+  assert.equal(peer.transfer, null);
+  assert.equal(peer._pingTimer, null);
+  assert.equal(peer._pings.size, 0);
+  assert.equal(dc.readyState, 'closed');
+  assert.equal(fast.readyState, 'closed');
+  for (const channel of [dc, fast]) {
+    assert.equal(channel.onopen, null);
+    assert.equal(channel.onclose, null);
+    assert.equal(channel.onerror, null);
+    assert.equal(channel.onmessage, null);
+  }
+  assert.equal(peer.pc.onicecandidate, null);
+  assert.equal(peer.pc.onconnectionstatechange, null);
+  assert.equal(peer.pc.ondatachannel, null);
+  peer.close();
+  manager.destroy();
+});

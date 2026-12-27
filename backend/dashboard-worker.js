@@ -251,7 +251,8 @@ class RoomState {
     const allowed = new Set(['t', 'name', 'id', 'token']);
     if (Object.keys(message).some((key) => !allowed.has(key))) return false;
     if (message.name !== undefined && typeof message.name !== 'string') return false;
-    return message.id === undefined || typeof message.id === 'string';
+    if (message.id !== undefined && (typeof message.id !== 'string' || message.id.length > 256)) return false;
+    return message.token === undefined || (typeof message.token === 'string' && message.token.length <= 2048);
   }
 
   signal(connection, participant, message) {
@@ -335,18 +336,21 @@ class RoomState {
   sweep() {
     const effects = [];
     const now = this.now();
+    let changed = false;
     for (const participant of [...this.participants.values()]) {
       if (participant.online || participant.expiresAt > now) continue;
       if (participant.role === 'host') {
         if (!this.ended) {
           this.ended = true;
+          changed = true;
           for (const guest of this.onlineGuests()) effects.push(send(guest.connection, { t: 'host-left', recovering: false }));
         }
       } else {
         this.participants.delete(participant.id);
+        changed = true;
       }
     }
-    if (effects.length) effects.push(...this.rosterEffects());
+    if (changed || effects.length) effects.push(...this.rosterEffects());
     return effects;
   }
 
@@ -419,24 +423,32 @@ class RoomState {
 
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 
-function json(body, status = 200) {
+function json(body, status = 200, extra = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra }
   });
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/api/health') return json({ ok: true, service: 'wavesync-signal' });
+    if (url.pathname === '/api/health') {
+      if (request.method !== 'GET') {
+        return json({ ok: false, error: 'Method not allowed' }, 405, { allow: 'GET' });
+      }
+      return json({ ok: true, service: 'wavesync-signal' });
+    }
     if (url.pathname === '/api/room') {
+      if (request.method !== 'GET') {
+        return new Response('Method not allowed', { status: 405, headers: { allow: 'GET', 'cache-control': 'no-store' } });
+      }
       if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
         return new Response('Expected WebSocket', { status: 426, headers: { 'cache-control': 'no-store' } });
       }
       const code = url.searchParams.get('code') || '';
-      if (!validCode(code)) return new Response('Invalid room code', { status: 400 });
-      if (!env.ROOMS) return new Response('Room service unavailable', { status: 503 });
+      if (!validCode(code)) return new Response('Invalid room code', { status: 400, headers: { 'cache-control': 'no-store' } });
+      if (!env.ROOMS) return new Response('Room service unavailable', { status: 503, headers: { 'cache-control': 'no-store' } });
       return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(request);
     }
     if (env.ASSETS?.fetch) return env.ASSETS.fetch(request);
@@ -453,8 +465,11 @@ export class RoomDO {
   async fetch(request) {
     const url = new URL(request.url);
     const code = url.searchParams.get('code') || '';
-    if (!validCode(code)) return new Response('Invalid room code', { status: 400 });
-    if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') return new Response('Expected WebSocket', { status: 426 });
+    if (!validCode(code)) return new Response('Invalid room code', { status: 400, headers: { 'cache-control': 'no-store' } });
+    if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET', 'cache-control': 'no-store' } });
+    if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
+      return new Response('Expected WebSocket', { status: 426, headers: { 'cache-control': 'no-store' } });
+    }
     if (!this.room || (this.room.ended && this.room.canDelete())) this.room = new RoomState({ code });
 
     const pair = new WebSocketPair();
