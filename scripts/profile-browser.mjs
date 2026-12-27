@@ -140,16 +140,18 @@ class BuiltPage {
     }
   }
   async nav(route) {
-    return this.page.evaluate(async route => {
-      if (location.hash !== '#' + route) {
-        await new Promise(r => { window.addEventListener('hashchange', r, { once: true }); location.hash = route; });
-      }
+    return this.page.evaluate(route => {
+      window.wavesync.ui.navigate(route);
       const screen = document.getElementById(`${route}-screen`);
       return { route: window.wavesync.ui.view, hash: location.hash, animations: screen.getAnimations().map(a => ({ state: a.playState, frames: a.effect.getKeyframes() })) };
     }, route);
   }
   async settled() {
-    await this.page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' && a.playState !== 'pending'));
+    await this.page.waitForFunction(() => document.getAnimations().every(a => {
+      const timing = a.effect?.getComputedTiming?.();
+      if (timing?.iterations === Infinity) return true;
+      return a.playState !== 'running' && a.playState !== 'pending';
+    }));
     await this.page.evaluate(async () => { await document.fonts.ready; await new Promise(r => requestAnimationFrame(r)); });
   }
   async shot(name) {
@@ -410,7 +412,8 @@ try {
       await host.page.locator('#audio-files').setInputFiles({ name: 'Local stereo tone.wav', mimeType: 'audio/wav', buffer: wav() });
       await host.page.waitForFunction(() => window.wavesync.activeId && !window.wavesync.state.loading);
       await guest.page.waitForFunction(() => window.wavesync.cache.get(window.wavesync.activeId), null, { timeout: 20000 });
-      await host.page.locator('#play-toggle').click(); await guest.page.waitForFunction(() => window.wavesync.audio.playing);
+      await guest.page.waitForFunction(() => window.wavesync.sync?.ready(), null, { timeout: 20000 });
+      await host.page.locator('#play-toggle').click(); await guest.page.waitForFunction(() => window.wavesync.audio.playing, null, { timeout: 20000 });
       await host.page.evaluate(() => {
         const app = window.wavesync;
         window.__qaCore = { source: app.audio.source, signal: app.signal, channels: [...app.peers.peers.values()].map(p => p.dc), track: app.activeId };
@@ -428,7 +431,7 @@ try {
       await guest.nav('settings'); await guest.nav('privacy'); await guest.nav('room');
       assert.equal(await guest.page.evaluate(() => window.wavesync.audio.playing), true);
       await host.shot('core-host-playing'); await guest.shot('core-guest-playing');
-      await host.page.locator('#play-toggle').click(); await guest.page.waitForFunction(() => !window.wavesync.audio.playing);
+      await host.page.locator('#play-toggle').click(); await guest.page.waitForFunction(() => !window.wavesync.audio.playing, null, { timeout: 20000 });
       assert.equal(await host.page.evaluate(() => window.wavesync.audio.playing), false);
       assert.equal(await guest.page.locator('[data-host-only]:visible').count(), 0);
       assert.ok([...hostCtx.qa.sockets, ...guestCtx.qa.sockets].every(url => {

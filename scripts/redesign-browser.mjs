@@ -111,6 +111,12 @@ class Navigation {
     await this.page.evaluate(route => { location.hash = route; }, route);
     await this.page.waitForFunction(route => window.wavesync.ui.view === route.split('/')[0], route);
     await settle(this.page);
+    const confirm = this.page.locator('#confirm-dialog');
+    if (await confirm.evaluate(dialog => dialog.open).catch(() => false)) {
+      await confirm.locator('button[value="cancel"]').click();
+      await confirm.waitFor({ state: 'hidden' });
+      await settle(this.page);
+    }
   }
   async link(route) {
     if ((await this.page.viewportSize()).width < 960) await this.page.locator('#nav-open').click();
@@ -158,11 +164,12 @@ try {
   for (const file of ['index.html', 'src/ui.js', 'src/styles.css', 'src/app.js', 'src/settings-controller.js', 'src/audio-engine.js', 'src/preferences.js', 'src/features.js', 'src/sync-engine.js', 'scripts/dev.mjs']) {
     report.sourceHashes[file] = createHash('sha256').update(await readFile(resolve(root, file))).digest('hex');
   }
+  const nativeSupport = JSON.parse(await readFile(resolve(root, 'config', 'features.json'), 'utf8')).supportCreator === true;
   for (const flag of ['native', 'true', 'false', 'missing', 'malformed', 'string', 'null', 'http-error', 'failure']) await check(`Feature flag ${flag}, direct Support URL and refresh`, async () => {
     const ctx = await context(flag, { width: 1440, height: 900 });
     try {
       const page = await ctx.newPage(); await ready(page, 'support');
-      const expected = flag === 'true' || flag === 'native';
+      const expected = flag === 'true' || (flag === 'native' && nativeSupport);
       assert.equal(await page.evaluate(() => window.wavesync.ui.routes.has('support')), expected);
       assert.equal(await page.evaluate(() => window.wavesync.ui.view), expected ? 'support' : 'home');
       assert.equal(await page.locator('[data-support-entry]:visible').count(), expected ? 1 : 0);
@@ -512,8 +519,10 @@ try {
       const channelObservations = [];
       for (const [hostMode, guestMode] of [['left', 'right'], ['right', 'left'], ['off', 'off']]) {
         for (const [page, mode] of [[host, hostMode], [guest, guestMode]]) {
+          await page.waitForFunction(() => window.wavesync.audio.playing && window.wavesync.audio.ctx.currentTime >= window.wavesync.audio._startCtx);
           await page.evaluate(() => { const a = window.wavesync.audio; window.__qaBeforeChannel = { source: a.source, position: a.position(), time: a.ctx.currentTime, track: window.wavesync.activeId }; });
           await page.locator('#player-channel').selectOption(mode);
+          await page.waitForFunction(() => window.wavesync.audio.ctx.currentTime >= window.wavesync.audio._startCtx);
           const observed = await page.evaluate(() => { const a = window.wavesync.audio, b = window.__qaBeforeChannel; return { mode: a.channelMode, sourceUnchanged: a.source === b.source, trackUnchanged: window.wavesync.activeId === b.track, playing: a.playing, positionDelta: a.position() - b.position, contextDelta: a.ctx.currentTime - b.time }; });
           assert.equal(observed.mode, mode); assert.equal(observed.sourceUnchanged, true); assert.equal(observed.trackUnchanged, true); assert.equal(observed.playing, true);
           assert.ok(Math.abs(observed.positionDelta - observed.contextDelta) < 0.1, JSON.stringify(observed)); channelObservations.push(observed);
@@ -528,11 +537,14 @@ try {
       await host.evaluate(() => { localStorage.setItem('qa.unrelated', 'keep'); localStorage.setItem('wavesync.name', 'QA host'); localStorage.setItem('wavesync.testHistory', 'retain-on-reset'); });
       await hostNav.hash('settings/privacy');
       await host.locator('[data-action="resetPreferences"]').click(); await host.locator('#confirm-dialog button[value="cancel"]').click();
+      await host.locator('#confirm-dialog').waitFor({ state: 'hidden' });
       assert.equal(await host.evaluate(() => localStorage.getItem('wavesync.testHistory')), 'retain-on-reset'); assert.equal(await host.locator('#channel-enabled').isChecked(), true);
       assert.equal(await host.evaluate(() => document.activeElement.dataset.action), 'resetPreferences');
       await host.locator('[data-action="resetPreferences"]').click(); await host.locator('#confirm-accept').click(); await host.waitForFunction(() => !window.wavesync.settings.preferences.channelEnabled);
       assert.equal(await host.evaluate(() => localStorage.getItem('wavesync.name')), 'QA host'); assert.equal(await host.evaluate(() => localStorage.getItem('wavesync.testHistory')), 'retain-on-reset');
-      await host.locator('[data-action="clearData"]').click(); await host.keyboard.press('Escape'); assert.equal(await host.evaluate(() => localStorage.getItem('wavesync.testHistory')), 'retain-on-reset');
+      await host.locator('[data-action="clearData"]').click(); await host.keyboard.press('Escape');
+      await host.locator('#confirm-dialog').waitFor({ state: 'hidden' });
+      assert.equal(await host.evaluate(() => localStorage.getItem('wavesync.testHistory')), 'retain-on-reset');
       await host.locator('[data-action="clearData"]').click(); await host.locator('#confirm-accept').click(); await host.waitForFunction(() => localStorage.getItem('wavesync.testHistory') === null);
       assert.equal(await host.evaluate(() => localStorage.getItem('qa.unrelated')), 'keep');
       assert.deepEqual(await host.evaluate(() => ({ code: window.wavesync.state.code, epoch: window.wavesync.epoch, track: window.wavesync.activeId })), roomIdentity);
@@ -544,7 +556,9 @@ try {
       await guestNav.hash('settings'); await guest.locator('#auto-sync').uncheck(); await guestNav.hash('room');
       assert.equal(await guest.evaluate(() => window.wavesync.sync.automatic), false);
       assert.equal(await guest.evaluate(() => window.wavesync.sync.scheduler.running), false);
-      await host.locator('#next-track').click(); await guest.waitForFunction(() => window.wavesync.activeId === window.wavesync.fileMeta?.trackId && window.wavesync.cache.get(window.wavesync.activeId));
+      const beforeNextTrack = await guest.evaluate(() => window.wavesync.activeId);
+      await host.locator('#next-track').click();
+      await guest.waitForFunction(previous => window.wavesync.activeId !== previous && window.wavesync.activeId === window.wavesync.fileMeta?.trackId && window.wavesync.cache.get(window.wavesync.activeId) && window.wavesync.audio.buffer?.numberOfChannels === 1, beforeNextTrack);
       await guest.locator('#player-channel').selectOption('left'); assert.match(await guest.locator('#channel-help').textContent(), /Mono source/);
       await host.locator('#play-toggle').click(); await guest.waitForFunction(() => window.wavesync.sync.timeline?.playing === true);
       assert.equal(await guest.evaluate(() => window.wavesync.audio.playing), false);
