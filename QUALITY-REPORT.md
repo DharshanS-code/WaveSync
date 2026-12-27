@@ -60,7 +60,7 @@ The repository is **ready for PR review and CI**, not production-qualified or de
 | Redesign browser QA | `WAVESYNC_PROOT_BROWSER=1 WAVESYNC_QA_RUN=release-qa-final node scripts/redesign-browser.mjs` | **PASS** — 32/32 checks, 0 page errors/broken assets |
 | Profile/motion browser QA | `WAVESYNC_PROOT_BROWSER=1 WAVESYNC_QA_RUN=release-profile-final node scripts/profile-browser.mjs` | **PASS** — 17/17 cases, 0 page errors/broken assets |
 | Legacy browser QA | `WAVESYNC_PROOT_BROWSER=1 node scripts/browser-test.mjs` | **PASS** — 11/11 checks |
-| Remote GitHub CI | `.github/workflows/pages.yml` on PR / main | Pending PR publication; record actual run result after opening PR |
+| Remote GitHub CI | `.github/workflows/pages.yml` on PR #17 (`pull_request`) | **PASS** — `build` job success; `deploy` job skipped on pull requests |
 
 ### Browser QA coverage highlights
 
