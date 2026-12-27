@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { DataChannelTransfer, TRANSFER_LIMITS } from '../src/transfer.js';
 
 class FakeChannel extends EventTarget {
@@ -204,4 +205,55 @@ test('sender rejects malformed identity, oversize input, and queue overflow', as
   await assert.rejects(sender.sendFile(new ArrayBuffer(1), meta('three')), /queue/i);
   sender.close();
   await Promise.allSettled([first, second]);
+});
+
+const sha256 = (buffer) => createHash('sha256').update(new Uint8Array(buffer)).digest('hex');
+
+test('file metadata validates SHA-256 digests on send and receive', async () => {
+  const channel = new FakeChannel();
+  const sender = new DataChannelTransfer(channel);
+  for (const bad of ['not-a-digest', 'a'.repeat(63), 'g'.repeat(64)]) {
+    await assert.rejects(sender.sendFile(new ArrayBuffer(4), { ...meta('bad'), size: 4, sha256: bad }), /metadata/i);
+  }
+  sender.close();
+
+  const receiver = new DataChannelTransfer(new FakeChannel());
+  for (const bad of ['not-a-digest', 'a'.repeat(63), 'g'.repeat(64)]) {
+    const errorP = event(receiver, 'transfer-error');
+    receiver.channel.dispatchEvent(Object.assign(new Event('message'), { data: JSON.stringify({
+      kind: 'file-header', transferId: 'bad-sha', ...meta('bad-sha'), size: 4, sha256: bad
+    }) }));
+    assert.match((await errorP).message, /header/i);
+  }
+  receiver.close();
+});
+
+test('full-file transfer verifies an attached SHA-256 digest', async () => {
+  const original = deterministicBytes(32 * 1024, 23);
+  const digest = sha256(original);
+
+  const [left, right] = pair();
+  const sender = new DataChannelTransfer(left);
+  const receiver = new DataChannelTransfer(right);
+  const doneP = event(receiver, 'file-done');
+  await sender.sendFile(original, { ...meta('valid-digest'), size: original.byteLength, sha256: digest });
+  const done = await doneP;
+  assert.deepEqual(new Uint8Array(done.buffer), new Uint8Array(original));
+  assert.equal(done.meta.sha256, digest);
+  sender.close(); receiver.close();
+
+  const [left2, right2] = pair();
+  const sender2 = new DataChannelTransfer(left2);
+  const receiver2 = new DataChannelTransfer(right2);
+  const errors = [];
+  const completed = [];
+  receiver2.addEventListener('transfer-error', (event) => errors.push(event.detail));
+  receiver2.addEventListener('file-done', (event) => completed.push(event.detail));
+  const errorP = event(receiver2, 'transfer-error');
+  await sender2.sendFile(original, { ...meta('wrong-digest'), size: original.byteLength, sha256: '0'.repeat(64) });
+  assert.match((await errorP).message, /checksum/i);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(completed.length, 0);
+  assert.equal(errors.length, 1);
+  sender2.close(); receiver2.close();
 });

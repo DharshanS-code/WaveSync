@@ -185,3 +185,43 @@ test('participant limit, register-once, malformed payload, and rate limits fail 
   }
   assert.equal(limited, true);
 });
+
+test('expired sweep emits roster updates and expires hosts once', () => {
+  const { room, send, advance } = fixture();
+  const host = welcome(send('h', { t: 'create', name: 'Host' }), 'created');
+  const guest = welcome(send('g', { t: 'join', name: 'Guest' }), 'joined');
+  room.disconnect('g');
+  advance(120_001);
+  const sweptGuest = room.sweep();
+  assert.equal(room.participants.has(guest.id), false);
+  const roster = messages(sweptGuest, 'h').find((m) => m.t === 'roster');
+  assert.ok(roster);
+  assert.deepEqual(roster.peers.map((p) => p.id), [host.id]);
+  assert.deepEqual(room.sweep(), []);
+
+  const second = fixture();
+  const host2 = welcome(second.send('h2', { t: 'create', name: 'Host' }), 'created');
+  const guest2 = welcome(second.send('g2', { t: 'join', name: 'Guest' }), 'joined');
+  second.room.disconnect('h2');
+  assert.equal(messages(second.room.sweep(), 'g2').length, 0);
+  second.advance(30_001);
+  const sweptHost = second.room.sweep();
+  assert.ok(messages(sweptHost, 'g2').some((m) => m.t === 'host-left' && m.recovering === false));
+  const hostRoster = messages(sweptHost, 'g2').find((m) => m.t === 'roster');
+  assert.ok(hostRoster);
+  assert.equal(hostRoster.peers.find((p) => p.id === host2.id).online, false);
+  assert.equal(second.room.ended, true);
+  assert.deepEqual(second.room.sweep(), []);
+  assert.ok(guest2.id);
+});
+
+test('resume credentials are length bounded before participant lookup', () => {
+  const { send } = fixture();
+  send('h', { t: 'create', name: 'Host' });
+  const hugeId = send('g1', { t: 'join', name: 'Guest', id: 'x'.repeat(257), token: 'token' });
+  assert.match(messages(hugeId)[0].msg, /Invalid registration/);
+  const hugeToken = send('g2', { t: 'join', name: 'Guest', id: 'guest-id', token: 'y'.repeat(2049) });
+  assert.match(messages(hugeToken)[0].msg, /Invalid registration/);
+  const atBounds = send('g3', { t: 'join', name: 'Guest', id: 'x'.repeat(256), token: 'y'.repeat(2048) });
+  assert.match(messages(atBounds)[0].msg, /Invalid or expired resume credentials/);
+});

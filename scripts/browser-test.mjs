@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const evidence=resolve(root,'test-results');await mkdir(evidence,{recursive:true});
+const supportEnabled=JSON.parse(await readFile(resolve(root,'config','features.json'),'utf8')).supportCreator===true;
 await buildProfile({profile:'official'});
 const web=createStaticServer({port:0,directory:resolve(root,'dist','official')}),signal=createDevServer({port:0});
 await Promise.all([web,signal].map(server=>server.listening?Promise.resolve():new Promise(resolve=>server.once('listening',resolve))));
@@ -53,15 +54,23 @@ try{
     page.setDefaultTimeout(30000); page.setDefaultNavigationTimeout(60000);
     page.on('pageerror',error=>errors.push(error.message));
   }
-  await host.goto(base);await host.waitForFunction(()=>window.wavesync?.ui.routes.has('support'));
+  await host.goto(base);await host.waitForFunction(()=>window.wavesync?.ui);
   await host.screenshot({path:resolve(evidence,'home-1440x900.png'),fullPage:true});
-  await host.evaluate(() => { location.hash = 'support'; });
-  await host.waitForFunction(()=>window.wavesync.ui.view==='support');
-  assert.equal(await host.locator('#support-screen').isVisible(),true);
+  if (supportEnabled) {
+    await host.waitForFunction(()=>window.wavesync.ui.routes.has('support'));
+    await host.evaluate(() => { location.hash = 'support'; });
+    await host.waitForFunction(()=>window.wavesync.ui.view==='support');
+    assert.equal(await host.locator('#support-screen').isVisible(),true);
+  } else {
+    assert.equal(await host.evaluate(()=>window.wavesync.ui.routes.has('support')),false);
+    await host.evaluate(() => { location.hash = 'support'; });
+    await host.waitForFunction(()=>window.wavesync.ui.view==='home');
+    assert.equal(await host.locator('#support-screen').isVisible(),false);
+  }
   await host.evaluate(() => { location.hash = 'settings'; });
   await host.waitForFunction(()=>window.wavesync.ui.view==='settings');
   assert.equal(await host.locator('#home-footer').isVisible(),false);
-  checks.push('Support and Settings hash routes open without secondary-page Home footer');
+  checks.push(supportEnabled ? 'Support and Settings hash routes open without secondary-page Home footer' : 'Feature-gated Support fallback and Settings hash route open without secondary-page Home footer');
   await host.locator('#theme-select').selectOption('dark');
   await host.screenshot({path:resolve(evidence,'dark-1440x900.png'),fullPage:true});
   await host.locator('#theme-select').selectOption('light');
@@ -98,8 +107,9 @@ try{
   checks.push('Guest role separation and no horizontal overflow at target viewports');
   await host.locator('#play-toggle').click();await guest.waitForFunction(()=>!window.wavesync.audio.playing);
   checks.push('Authoritative pause reaches guest');
+  const guestFirstTrack=await guest.evaluate(()=>window.wavesync.activeId);
   await host.locator('#next-track').click();await host.waitForFunction(id=>window.wavesync.activeId!==id,playback[0].trackId);
-  await guest.waitForFunction(()=>window.wavesync.activeId===window.wavesync.fileMeta?.trackId&&window.wavesync.cache.get(window.wavesync.activeId));
+  await guest.waitForFunction(previous=>window.wavesync.activeId!==previous&&window.wavesync.activeId===window.wavesync.fileMeta?.trackId&&window.wavesync.cache.get(window.wavesync.activeId),guestFirstTrack);
   await host.locator('#play-toggle').click();await guest.waitForFunction(()=>window.wavesync.audio.playing);
   checks.push('Playlist transition by stable track identity');
   await guest.evaluate(()=>window.wavesync.signal.reconnect());

@@ -141,7 +141,8 @@ export class RoomState {
     const allowed = new Set(['t', 'name', 'id', 'token']);
     if (Object.keys(message).some((key) => !allowed.has(key))) return false;
     if (message.name !== undefined && typeof message.name !== 'string') return false;
-    return message.id === undefined || typeof message.id === 'string';
+    if (message.id !== undefined && (typeof message.id !== 'string' || message.id.length > 256)) return false;
+    return message.token === undefined || (typeof message.token === 'string' && message.token.length <= 2048);
   }
 
   signal(connection, participant, message) {
@@ -225,18 +226,21 @@ export class RoomState {
   sweep() {
     const effects = [];
     const now = this.now();
+    let changed = false;
     for (const participant of [...this.participants.values()]) {
       if (participant.online || participant.expiresAt > now) continue;
       if (participant.role === 'host') {
         if (!this.ended) {
           this.ended = true;
+          changed = true;
           for (const guest of this.onlineGuests()) effects.push(send(guest.connection, { t: 'host-left', recovering: false }));
         }
       } else {
         this.participants.delete(participant.id);
+        changed = true;
       }
     }
-    if (effects.length) effects.push(...this.rosterEffects());
+    if (changed || effects.length) effects.push(...this.rosterEffects());
     return effects;
   }
 

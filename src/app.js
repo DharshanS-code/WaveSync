@@ -26,6 +26,7 @@ export class WaveSync {
     this.session = 0; this.selection = 0; this.seq = 0; this.revision = 0;
     this.transport = 0; this.hostAvailable = false;
     this.pendingDecodeIds = new Set();
+    this.digests = new WeakMap();
     this.epoch = null; this.activeId = null; this.hostId = null;
     this.fileBuffer = null; this.fileMeta = null; this.roster = [];
     this.decodeChain = Promise.resolve(); this.listeners = []; this.sessionListeners = [];
@@ -196,7 +197,7 @@ export class WaveSync {
     on(this.peers,'dc-open',({peer})=>{
       this.renderDevices();
       if(role==='host'&&this.fileBuffer&&this.fileMeta){
-        peer.sendFile(this.fileBuffer,this.fileMeta).catch(error=>this.fail(error));
+        this.sendCurrentFile(peer,session).catch(error=>this.fail(error));
         this.signal.control(this.fileMeta);this.publishTimeline();
       }else { this.syncStore({ connection:'connected' }); this.patch({connection:'connected',status:this.state.track?'Preparing audio…':'Connected. Waiting for the host to select music.'}); }
     });
@@ -269,12 +270,15 @@ export class WaveSync {
       let buffer=this.cache.get(id);
       if(!buffer)buffer=await this.decode(bytes);
       if(session!==this.session||selection!==this.selection)return;
+      const sha256=await this.sha256Hex(bytes,item.file);
+      if(session!==this.session||selection!==this.selection)return;
       this.cache.set(id,buffer,id);this.audio.setBuffer(buffer);this.activeId=id;this.store.currentId=id;
       item.duration=buffer.duration;
       this.fileBuffer=bytes;this.fileMeta={kind:'track',epoch:this.epoch,trackId:id,name:item.name,mime:item.mime,size:bytes.byteLength,duration:buffer.duration};
+      const transferMeta=sha256?{...this.fileMeta,sha256}:this.fileMeta;
       this.patch({track:{id,name:item.name,duration:buffer.duration},loading:false,transfer:null,status:'Ready. Press Play to start the shared timeline.'});
       this.renderQueue();this.signal.control(this.fileMeta);this.revision++;
-      this.peers.broadcastFile(bytes,this.fileMeta).then(results=>{
+      this.peers.broadcastFile(bytes,transferMeta).then(results=>{
         if(session===this.session&&selection===this.selection&&results?.some(r=>r.status==='rejected'))this.ui.notify('Some devices could not receive the track. Check their connection.',true);
       }).catch(error=>{if(session===this.session)this.fail(error);});
       if(autoplay)await this.play();else this.publishTimeline();
@@ -283,6 +287,25 @@ export class WaveSync {
     }catch(error){
       if(session===this.session&&selection===this.selection){this.patch({loading:false,status:'Could not decode this audio. Try another browser-supported file.'});throw error;}
     }
+  }
+  async sha256Hex(bytes,key) {
+    try {
+      if(!globalThis.crypto?.subtle)return null;
+      if(key&&typeof key==='object'&&this.digests?.has(key))return this.digests.get(key);
+      const digest=await globalThis.crypto.subtle.digest('SHA-256',bytes);
+      const hex=[...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,'0')).join('');
+      if(key&&typeof key==='object'){if(!this.digests)this.digests=new WeakMap();this.digests.set(key,hex);}
+      return hex;
+    } catch { return null; }
+  }
+  async sendCurrentFile(peer,session){
+    const bytes=this.fileBuffer,meta=this.fileMeta;
+    if(!bytes||!meta)return;
+    const item=this.store?.get?.(this.activeId);
+    const key=item?.file&&typeof item.file==='object'?item.file:bytes;
+    const sha256=await this.sha256Hex(bytes,key);
+    if(session!==this.session||bytes!==this.fileBuffer||meta!==this.fileMeta)return;
+    await peer.sendFile(bytes,sha256?{...meta,sha256}:meta);
   }
   async prefetchNext(session,selection) {
     if(!this.quality.profile().prefetchNext)return;
@@ -293,7 +316,9 @@ export class WaveSync {
       const buffer=await this.decode(bytes);
       if(session!==this.session||selection!==this.selection)return;
       this.cache.set(id,buffer,this.activeId);item.duration=buffer.duration;
-      const meta={kind:'track',epoch:this.epoch,trackId:id,name:item.name,mime:item.mime,size:bytes.byteLength,duration:buffer.duration};
+      const sha256=await this.sha256Hex(bytes,item.file);
+      if(session!==this.session||selection!==this.selection)return;
+      const meta={kind:'track',epoch:this.epoch,trackId:id,name:item.name,mime:item.mime,size:bytes.byteLength,duration:buffer.duration,...(sha256?{sha256}:{})};
       await this.peers.broadcastFile(bytes,meta);
     }catch(error){if(session===this.session&&selection===this.selection)this.ui.notify(`Next-track preload unavailable: ${error.message}`);}
   }

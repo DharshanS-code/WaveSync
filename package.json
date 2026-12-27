@@ -1,6 +1,6 @@
 {
   "name": "wavesync",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": false,
   "description": "Mobile-first, peer-to-peer local music with host-coordinated playback.",
   "license": "MIT",

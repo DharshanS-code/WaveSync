@@ -41,6 +41,13 @@ function validIdentity(value, max = 256) {
   return typeof value === 'string' && value.length > 0 && value.length <= max;
 }
 
+function validDigest(value) {
+  return typeof value === 'string' && (
+    /^[0-9a-fA-F]{64}$/.test(value)
+    || /^[A-Za-z0-9+/]{43}=$/.test(value)
+  );
+}
+
 /** Validate the identity and bounded metadata carried by a file header. */
 export function validTransferMeta(meta, size = meta?.size, maxBytes = TRANSFER_LIMITS.maxFileBytes) {
   return !!meta && typeof meta === 'object' && !Array.isArray(meta)
@@ -49,7 +56,8 @@ export function validTransferMeta(meta, size = meta?.size, maxBytes = TRANSFER_L
     && validIdentity(meta.name, 1024)
     && validIdentity(meta.mime, 255)
     && validNumber(size) && Number.isSafeInteger(size) && size <= maxBytes
-    && validNumber(meta.duration);
+    && validNumber(meta.duration)
+    && (meta.sha256 === undefined || validDigest(meta.sha256));
 }
 
 function normalizeMeta(meta, size) {

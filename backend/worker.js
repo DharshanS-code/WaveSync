@@ -3,24 +3,32 @@ import { LIMITS, validCode } from '../shared/protocol.js';
 
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 
-function json(body, status = 200) {
+function json(body, status = 200, extra = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra }
   });
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/api/health') return json({ ok: true, service: 'wavesync-signal' });
+    if (url.pathname === '/api/health') {
+      if (request.method !== 'GET') {
+        return json({ ok: false, error: 'Method not allowed' }, 405, { allow: 'GET' });
+      }
+      return json({ ok: true, service: 'wavesync-signal' });
+    }
     if (url.pathname === '/api/room') {
+      if (request.method !== 'GET') {
+        return new Response('Method not allowed', { status: 405, headers: { allow: 'GET', 'cache-control': 'no-store' } });
+      }
       if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
         return new Response('Expected WebSocket', { status: 426, headers: { 'cache-control': 'no-store' } });
       }
       const code = url.searchParams.get('code') || '';
-      if (!validCode(code)) return new Response('Invalid room code', { status: 400 });
-      if (!env.ROOMS) return new Response('Room service unavailable', { status: 503 });
+      if (!validCode(code)) return new Response('Invalid room code', { status: 400, headers: { 'cache-control': 'no-store' } });
+      if (!env.ROOMS) return new Response('Room service unavailable', { status: 503, headers: { 'cache-control': 'no-store' } });
       return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(request);
     }
     if (env.ASSETS?.fetch) return env.ASSETS.fetch(request);
@@ -37,8 +45,11 @@ export class RoomDO {
   async fetch(request) {
     const url = new URL(request.url);
     const code = url.searchParams.get('code') || '';
-    if (!validCode(code)) return new Response('Invalid room code', { status: 400 });
-    if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') return new Response('Expected WebSocket', { status: 426 });
+    if (!validCode(code)) return new Response('Invalid room code', { status: 400, headers: { 'cache-control': 'no-store' } });
+    if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET', 'cache-control': 'no-store' } });
+    if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
+      return new Response('Expected WebSocket', { status: 426, headers: { 'cache-control': 'no-store' } });
+    }
     if (!this.room || (this.room.ended && this.room.canDelete())) this.room = new RoomState({ code });
 
     const pair = new WebSocketPair();

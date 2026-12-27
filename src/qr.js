@@ -1,4 +1,4 @@
-// Dependency-free QR Code encoder for WaveSync room invites and payment intents.
+// Dependency-free QR Code encoder for WaveSync room invites and local payloads.
 // Encodes UTF-8 byte mode with error correction level M, QR versions 1–20.
 
 const MIN_VERSION = 1;
